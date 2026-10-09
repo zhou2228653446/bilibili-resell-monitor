@@ -26,8 +26,11 @@
 """
 import argparse
 import base64
+import ipaddress
 import os
+import re
 import socket
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -87,18 +90,87 @@ def load_conf():
     return cfg
 
 
-def get_global_ipv6():
-    """返回本机对外通信使用的全局 IPv6 地址。"""
+def _probe_source_addr():
+    """用 UDP connect 探一个源地址。VPN 接管默认路由时返回的是 VPN 网卡地址。"""
+    s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+    s.settimeout(3)
+    s.connect(PROBE_TARGET)
+    addr = s.getsockname()[0]
+    s.close()
+    return addr
+
+
+def _list_global_ipv6():
+    """枚举网卡，挑出全局单播地址（2000::/3）。
+
+    VPN / Tailscale 会装 fd00::/8 和 fd7a:115c:a1e0::/48 这类 ULA 地址并接管
+    默认路由，UDP connect 因此探到它们。这些地址在公网不可路由，把域名指向
+    它们等于让外网彻底打不开，只能枚举网卡改取真实 GUA。
+    """
     try:
-        s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
-        s.settimeout(3)
-        s.connect(PROBE_TARGET)
-        addr = s.getsockname()[0]
-        s.close()
-        return addr
+        r = subprocess.run(["ipconfig"], capture_output=True, text=True,
+                           timeout=8, errors="ignore")
+    except Exception as e:
+        print(f"[Warn] 枚举网卡地址失败: {e}")
+        return []
+
+    found = []
+    # ipconfig 的本地化格式各不相同，冒号两侧的空格数也不定，用正则取行尾地址。
+    # 不能按冒号切——IPv6 自身含多个冒号，切出来的片段无法解析。
+    ip_re = re.compile(r"[:：]\s*((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4})(?:%\S+)?\s*$")
+    for line in r.stdout.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        m = ip_re.search(s)
+        if not m:
+            continue
+        cand = m.group(1)
+        if "%" in cand:
+            continue  # 链路本地地址必然带 %网卡后缀
+        try:
+            ip = ipaddress.ip_address(cand)
+        except ValueError:
+            continue
+        if ip.version == 6 and ip.is_global:
+            found.append(str(ip))
+    # 去重并保持稳定顺序，避免每次刷新都在多个地址间跳变
+    seen, out = set(), []
+    for a in found:
+        if a not in seen:
+            seen.add(a)
+            out.append(a)
+    return out
+
+
+def get_global_ipv6():
+    """返回本机对外通信使用的全局 IPv6 地址。
+
+    必须校验地址确实是 GUA。2026-10-09 实测：Tailscale/在线状态下
+    getaddrinfo 式的 UDP connect 会返回 fd7a:... 或 fdfe:... 这类 ULA，
+    域名被 No-IP 更新到该地址后外网完全无法访问。
+    """
+    addr = None
+    try:
+        addr = _probe_source_addr()
     except OSError as e:
         print(f"[Error] 未能获取 IPv6 地址: {e}")
-        return None
+
+    if addr:
+        try:
+            if ipaddress.ip_address(addr).is_global:
+                return addr
+            print(f"[Warn] 探测到非全局地址 {addr}（VPN/隧道地址），改从网卡枚举")
+        except ValueError:
+            pass
+
+    candidates = _list_global_ipv6()
+    if candidates:
+        if len(candidates) > 1:
+            print(f"[Info] 网卡上有多个全局地址，取第一个: {candidates[0]}"
+                  f"（其余: {', '.join(candidates[1:])}）")
+        return candidates[0]
+    return None
 
 
 def read_last():
