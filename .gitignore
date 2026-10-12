@@ -56,3 +56,7 @@ cache/
 3c_products_history.csv
 deals_cache.json
 pushed_alerts.json
+
+# HTTPS 反代自签证书私钥（本地生成，不入库）
+https-proxy/*.pem
+https-proxy/*.log

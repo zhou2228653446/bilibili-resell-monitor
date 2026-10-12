@@ -46,6 +46,12 @@ netsh advfirewall firewall add rule name="Bili Monitor 8000" dir=in action=allow
 if errorlevel 1 (echo   [失败] 请手动放行) else (echo   OK)
 
 echo.
+echo [3.5/6] 防火墙放行 443 端口（HTTPS 反代）...
+netsh advfirewall firewall delete rule name="Bili HTTPS 443" >nul 2>&1
+netsh advfirewall firewall add rule name="Bili HTTPS 443" dir=in action=allow protocol=TCP localport=443 profile=any
+if errorlevel 1 (echo   [失败] 请手动放行) else (echo   OK)
+
+echo.
 echo [4/6] 禁用 IPv6 临时地址（让外网地址稳定）...
 netsh interface ipv6 set privacy state=disabled
 if errorlevel 1 (echo   [失败]) else (echo   OK)
