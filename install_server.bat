@@ -46,9 +46,14 @@ netsh advfirewall firewall add rule name="Bili Monitor 8000" dir=in action=allow
 if errorlevel 1 (echo   [失败] 请手动放行) else (echo   OK)
 
 echo.
-echo [3.5/6] 防火墙放行 443 端口（HTTPS 反代）...
+echo [3.5/6] 防火墙放行 8443/8444（HTTPS 反代）...
+rem 443 入站被运营商封，HTTPS 反代用 8443（看板）和 8444（lighthouse）
 netsh advfirewall firewall delete rule name="Bili HTTPS 443" >nul 2>&1
-netsh advfirewall firewall add rule name="Bili HTTPS 443" dir=in action=allow protocol=TCP localport=443 profile=any
+netsh advfirewall firewall delete rule name="Bili HTTPS 8443" >nul 2>&1
+netsh advfirewall firewall delete rule name="Bili HTTPS 8444" >nul 2>&1
+netsh advfirewall firewall add rule name="Bili HTTPS 8443" dir=in action=allow protocol=TCP localport=8443 profile=any
+if errorlevel 1 (echo   [失败] 请手动放行) else (echo   OK)
+netsh advfirewall firewall add rule name="Bili HTTPS 8444" dir=in action=allow protocol=TCP localport=8444 profile=any
 if errorlevel 1 (echo   [失败] 请手动放行) else (echo   OK)
 
 echo.

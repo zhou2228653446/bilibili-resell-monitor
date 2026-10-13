@@ -1300,26 +1300,30 @@ def https_proxy_worker(upstream_port):
     """
     import importlib.util
 
-    # 默认 8443 而非 443：家宽的 443 入站被运营商封（本机监听与防火墙均正常，
-    # 外网访问却是 0），换非常规端口才进得来。改这里要同步 https_proxy.py
-    # 的 LISTEN_PORT，两处默认值必须一致。
-    port = int(os.environ.get("HTTPS_PROXY_PORT", "8443"))
-    if port <= 0:
-        print("[https-proxy] 已禁用（HTTPS_PROXY_PORT<=0）")
-        return
-
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                           "https-proxy", "https_proxy.py")
     if not os.path.exists(script):
         print(f"[Warn] 未找到 HTTPS 反代脚本，仅 HTTP 可用: {script}")
         return
 
+    # 路由表：8443 -> 看板，8444 -> 5280（ddd-lighthouse）。
+    # 用 8443/8444 而非 443：家宽的 443 入站被运营商封（本机监听与防火墙均
+    # 正常，外网却拒连），换非常规端口才进得来。
+    # 可用环境变量 HTTPS_PROXY_ROUTES 覆盖，格式 "监听:上游,监听:上游"，
+    # 设为 0 或留空则禁用。
+    routes_spec = os.environ.get(
+        "HTTPS_PROXY_ROUTES", "8443:%d,8444:5280" % upstream_port)
+    if routes_spec.strip() in ("0", ""):
+        print("[https-proxy] 已禁用（HTTPS_PROXY_ROUTES 为空或 0）")
+        return
+
     while True:
         try:
-            spec = importlib.util.spec_from_file_location("https_proxy", script)
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            mod.serve(port, upstream_port)
+            mod_spec = importlib.util.spec_from_file_location(
+                "https_proxy", script)
+            mod = importlib.util.module_from_spec(mod_spec)
+            mod_spec.loader.exec_module(mod)
+            mod.serve(mod.parse_routes(routes_spec))
         except Exception as e:
             print(f"[Warn] HTTPS 反代异常（{e}），60 秒后重试")
             time.sleep(60)
