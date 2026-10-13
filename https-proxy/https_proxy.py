@@ -26,7 +26,9 @@ KEY = os.path.join(HERE, "key.pem")
 # import 后当库用，那时 sys.argv 是看板自己的参数（如 "--port"），
 # 在这里 int() 会直接抛 ValueError，导致反代线程反复重启失败。
 # 命令行参数只在 main() 里解析。
-LISTEN_PORT = 443
+# 8443 而非 443：家宽的 443 入站被运营商封（本机监听/防火墙都正常，
+# 外部访问却是 0），换非常规端口才能从外网进来。
+LISTEN_PORT = 8443
 UPSTREAM_PORT = 8000
 UPSTREAM = "http://127.0.0.1:%d" % UPSTREAM_PORT
 

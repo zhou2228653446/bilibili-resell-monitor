@@ -1300,7 +1300,10 @@ def https_proxy_worker(upstream_port):
     """
     import importlib.util
 
-    port = int(os.environ.get("HTTPS_PROXY_PORT", "443"))
+    # 默认 8443 而非 443：家宽的 443 入站被运营商封（本机监听与防火墙均正常，
+    # 外网访问却是 0），换非常规端口才进得来。改这里要同步 https_proxy.py
+    # 的 LISTEN_PORT，两处默认值必须一致。
+    port = int(os.environ.get("HTTPS_PROXY_PORT", "8443"))
     if port <= 0:
         print("[https-proxy] 已禁用（HTTPS_PROXY_PORT<=0）")
         return

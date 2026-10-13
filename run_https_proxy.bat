@@ -27,7 +27,7 @@ if not exist "%PY%" (
 echo ============================================================
 echo  HTTPS Proxy for Dashboard
 echo ============================================================
-echo   Listen  : 443  (HTTPS)
+echo   Listen  : 8443  (HTTPS)
 echo   Upstream: http://127.0.0.1:8000
 echo   Log     : %LOGFILE%
 echo.
@@ -37,7 +37,7 @@ echo    netsh advfirewall firewall add rule name="Bili HTTPS 443" dir=in action=
 echo.
 
 :loop
-"%PY%" -u "%SCRIPT%" 443 8000 >> "%LOGFILE%" 2>&1
+"%PY%" -u "%SCRIPT%" 8443 8000 >> "%LOGFILE%" 2>&1
 echo [%DATE% %TIME%] proxy exited, restarting in 5s...
 timeout /t 5 /nobreak >nul 2>&1
 goto loop
