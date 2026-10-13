@@ -22,8 +22,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CERT = os.path.join(HERE, "cert.pem")
 KEY = os.path.join(HERE, "key.pem")
 
-LISTEN_PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8443
-UPSTREAM_PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 8000
+# 默认值。注意：这里绝不能读 sys.argv —— 本模块也会被 web_server.py
+# import 后当库用，那时 sys.argv 是看板自己的参数（如 "--port"），
+# 在这里 int() 会直接抛 ValueError，导致反代线程反复重启失败。
+# 命令行参数只在 main() 里解析。
+LISTEN_PORT = 443
+UPSTREAM_PORT = 8000
 UPSTREAM = "http://127.0.0.1:%d" % UPSTREAM_PORT
 
 # 请求转发时跳过的头（Content-Length 由 urllib 按 body 重新计算）
@@ -120,17 +124,39 @@ class DualStackServer(ThreadedHTTPServer):
         return sock, addr
 
 
-def main():
-    if not (os.path.exists(CERT) and os.path.exists(KEY)):
-        sys.exit("缺少 cert.pem / key.pem，请先生成自签证书")
+def serve(listen_port=None, upstream_port=None):
+    """启动 HTTPS 反代并阻塞。可被其他模块 import 后在线程里调用。"""
+    global UPSTREAM
 
-    httpd = DualStackServer(("::", LISTEN_PORT), ProxyHandler)
+    listen_port = int(listen_port or LISTEN_PORT)
+    upstream_port = int(upstream_port or UPSTREAM_PORT)
+    UPSTREAM = "http://127.0.0.1:%d" % upstream_port
+
+    if not (os.path.exists(CERT) and os.path.exists(KEY)):
+        raise RuntimeError("缺少自签证书: %s / %s" % (CERT, KEY))
+
+    httpd = DualStackServer(("::", listen_port), ProxyHandler)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(CERT, KEY)
     httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
-    print("[https-proxy] 监听 %d (HTTPS, 双栈) -> %s" % (LISTEN_PORT, UPSTREAM))
+    print("[https-proxy] 监听 %d (HTTPS, 双栈) -> %s" % (listen_port, UPSTREAM))
     sys.stdout.flush()
     httpd.serve_forever()
+
+
+def main():
+    global LISTEN_PORT, UPSTREAM_PORT
+
+    # 只有独立运行时才解析命令行；作为模块被 import 时保持默认值
+    if len(sys.argv) > 1:
+        LISTEN_PORT = int(sys.argv[1])
+    if len(sys.argv) > 2:
+        UPSTREAM_PORT = int(sys.argv[2])
+
+    try:
+        serve(LISTEN_PORT, UPSTREAM_PORT)
+    except RuntimeError as e:
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":

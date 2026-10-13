@@ -1289,6 +1289,39 @@ def open_browser_tab(url):
                 pass
 
 
+def https_proxy_worker(upstream_port):
+    """HTTPS 反代线程：监听 443，转发到看板的 HTTP 端口。
+
+    运营商对家庭宽带对外提供的明文 HTTP 服务做 QoS 限速（本机实测约
+    500KB/s，而 speedtest 上行有 110Mbps），但对普通 HTTPS 流量不限速。
+    把看板套上 TLS 后，流量与普通网页无法区分，可能绕开限速。
+
+    这是增强项，失败只告警不阻断——主服务照常以 HTTP 提供。
+    """
+    import importlib.util
+
+    port = int(os.environ.get("HTTPS_PROXY_PORT", "443"))
+    if port <= 0:
+        print("[https-proxy] 已禁用（HTTPS_PROXY_PORT<=0）")
+        return
+
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "https-proxy", "https_proxy.py")
+    if not os.path.exists(script):
+        print(f"[Warn] 未找到 HTTPS 反代脚本，仅 HTTP 可用: {script}")
+        return
+
+    while True:
+        try:
+            spec = importlib.util.spec_from_file_location("https_proxy", script)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            mod.serve(port, upstream_port)
+        except Exception as e:
+            print(f"[Warn] HTTPS 反代异常（{e}），60 秒后重试")
+            time.sleep(60)
+
+
 def main():
     parser = argparse.ArgumentParser(description="B站会员购转售数据看板 Web 服务器")
     parser.add_argument("--port", type=int, default=8000, help="监听端口 (默认: 8000)")
@@ -1334,6 +1367,11 @@ def main():
 
     # IPv6 变化检测与动态域名更新（原先靠计划任务，实测那台机器上并不存在）
     threading.Thread(target=ddns_worker, daemon=True).start()
+
+    # HTTPS 反代：把看板伪装成标准 HTTPS 网站，尝试绕开运营商对明文 HTTP
+    # 服务的 QoS。失败只告警，不影响上面的 HTTP 服务。
+    threading.Thread(target=https_proxy_worker, args=(args.port,),
+                     daemon=True).start()
 
     # 默认自动打开浏览器（双击 exe 或无参数启动时自动弹窗），除非指定 --no-open
     if not args.no_open:
