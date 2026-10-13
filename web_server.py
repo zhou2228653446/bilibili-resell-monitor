@@ -1375,10 +1375,14 @@ def main():
     # IPv6 变化检测与动态域名更新（原先靠计划任务，实测那台机器上并不存在）
     threading.Thread(target=ddns_worker, daemon=True).start()
 
-    # HTTPS 反代：把看板伪装成标准 HTTPS 网站，尝试绕开运营商对明文 HTTP
-    # 服务的 QoS。失败只告警，不影响上面的 HTTP 服务。
-    threading.Thread(target=https_proxy_worker, args=(args.port,),
-                     daemon=True).start()
+    # HTTPS 反代（当前停用）：曾用于把看板伪装成标准 HTTPS，绕开运营商对
+    # 明文 HTTP 服务的 QoS。实测运营商是动态限速（快时 9MB/s、慢时 500KB/s
+    # 交替出现），伪装时灵时不灵，且限速时机不可控，故暂停。
+    # 重新启用：取消下面两行注释即可（worker 定义保留在上方，
+    # 证书和路由配置都在 https-proxy/ 目录，环境变量 HTTPS_PROXY_ROUTES
+    # 可覆盖路由表，设 0 禁用）。
+    # threading.Thread(target=https_proxy_worker, args=(args.port,),
+    #                  daemon=True).start()
 
     # 默认自动打开浏览器（双击 exe 或无参数启动时自动弹窗），除非指定 --no-open
     if not args.no_open:
