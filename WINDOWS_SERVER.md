@@ -229,16 +229,27 @@ python ddns_update.py --force          :: 强制刷新一次动态域名
 
 如果监控目的就是「抓漏」，夜间恰恰是低价出现的高峰期，建议干脆 24 小时开。按下面算的电费，多开 8 小时大概多花 10 元/月。
 
-真要定时开关机，可以加一个每日关机任务。**必须用用户级权限**——本机账号
-（DDD）不是管理员，任何带 `/ru SYSTEM` 或需要提权的写法都会失败（计划任务
-`BiliMonitorDDNS` 就是这么没建成的）：
+真要定时开关机，用仓库里的 `shutdown.bat` 建一个每日任务（本机账号不是管理员，
+带 `/ru SYSTEM` 或需要提权的写法都会失败）：
 
 ```bat
-schtasks /create /tn "BiliMonitorShutdown" /tr "shutdown /s /t 60 /c 定时关机" /sc daily /st 00:00 /rl LIMITED /it /f
+schtasks /create /tn "BiliMonitorShutdown" ^
+  /tr "D://repos//bili//shutdown.bat" /sc daily /st 00:00 /rl LIMITED /it /f
 ```
 
-`/it` 表示任务仅在用户已登录时触发——普通用户权限的任务无法在未登录状态下运行。
-`/t 60` 留 60 秒倒计时，`shutdown /a` 可在窗口内取消。
+`/t 60` 留 60 秒倒计时，`shutdown /a` 可在窗口内取消。手动测试：
+先 `set SD_FORCE=1` 再双击脚本，它就会跳过「只在 00:xx 生效」的时间窗保护。
+
+**脚本里绝对不能写裸的 `shutdown`。** 脚本自己叫 `shutdown.bat` 又放在工作目录，
+而 cmd 查找命令时**当前目录优先于 PATH**，裸 `shutdown` 会命中脚本自身：批次文件
+之间不是子程序调用，控制权转移过去就回不来了，子进程在防抖检查处 `exit /b`，
+父进程再也收不到返回——既不关机也不写结果，任务却显示执行成功。
+2026-10-05 到 10-17 的「自动关机从未生效」就是这个问题，必须写
+`%SystemRoot%\System32\shutdown.exe`。
+
+另有两道保险：脚本只在 00:00–00:09 之间真正执行（任务曾被发现于 07:03 从休眠
+恢复后补跑，没有这道窗口就会刚开机就被关掉）；防抖键带日期，避免隔天同一分钟
+被上一次的记录挡住。
 
 ### 三个必须知道的坑
 
