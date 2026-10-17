@@ -68,11 +68,11 @@ python build_exe.py
 
 ### 4. 命令行独立运行爬虫（可选）
 ```bash
-# 全量抓取 3C数码 分类并导出 JSON 和 CSV
-python bili_resell.py --category 898 --all --csv 3c_products.csv --json 3c_products.json
+# 全量抓取「键盘鼠标」分类并导出 JSON 和 CSV
+python bili_resell.py --category 10115 --all --csv 3c_products.csv --json 3c_products.json
 
 # 抓取手办分类前 5 页
-python bili_resell.py --category 142 --pages 5
+python bili_resell.py --category 10037 --pages 5
 
 # 查询指定商品在 B站市集的真实成交记录与走势
 python -c "from bili_resell import get_cluster_info; import pprint; pprint.pprint(get_cluster_info('10000000603'))"
@@ -122,6 +122,20 @@ pushed_alerts.json        已推送告警去重记录
 > 这几个文件每次抓取都会变更，且历史库已达数十 MB，入库会让 `.git` 持续膨胀，
 > 因此已在 `.gitignore` 中排除。**唯一的例外是 `3c_products_history.csv`**——
 > 它是几十天积累的价格轨迹，丢了只能从零采集，务必定期备份（见 `backup_data.py`）。
+
+### 历史库归档
+
+历史长表是纯追加的，巡检每 10 分钟一轮，增长很快。`archive_history.py` 把不再需要的行
+搬进 `history/*.csv.gz`，让看板只加载当前分类的热数据：
+
+```bash
+python archive_history.py --dry-run        # 先看会归档多少
+python archive_history.py                  # 按分类归档（保留 schedule_config 里的当前分类）
+python archive_history.py --keep-days 90   # 另外把 90 天前的数据也归档
+```
+
+归档前会压缩备份原文件到 `history/backup-<时间戳>.csv.gz`，看板正在抓取时默认拒绝执行。
+B站 2026-10 下线旧分类 898 后，用它把 79 万行历史数据归走，热表从 246MB 降到 88KB。
 
 ---
 

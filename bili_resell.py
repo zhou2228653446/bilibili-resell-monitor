@@ -803,42 +803,53 @@ def crawl_and_export(
     if history_csv and not no_history:
         append_history(ordered, history_csv, cat, crawl_time)
         log(f"已追加本次抓取 ({total} 条) 到历史文件 -> {history_csv}")
-        if not log_callback:
+        if log_callback:
+            # 服务端路径（看板定时巡检）：走势与降价异动由 web_server.get_latest_data()
+            # 基于「分类→时间」索引计算，这里不再重复整表解析。
+            # 旧实现每轮都会跑下面那段历史均值统计，复杂度是 O(批次数 × 行数)，
+            # 历史库涨到 79 万行、上千批次后会把抓取线程卡死好几分钟。
+            if total == 0:
+                log("\n⚠️ 本次抓取结果为 0 条。若持续为 0，请确认商品分类是否仍然有效"
+                    "（python bili_resell.py --list-filters 可查看当前分类）。")
+        else:
             print_trend(history_csv, cat, current_time=crawl_time)
 
-        # 价格异动提醒：对比本次与前 N 次抓取的高位价，降价超阈值即标记
-        if not no_alert:
-            alert_res = print_price_alerts(
-                history_csv, cat, current_time=crawl_time,
-                prev_n=alert_prev, abs_th=alert_abs, pct_th=alert_pct)
-            if alert_csv and alert_res is not None:
-                write_alert_csv(alert_res["alerts"], alert_csv)
-                log(f"已导出价格异动 -> {alert_csv}")
+            # 价格异动提醒：对比本次与前 N 次抓取的高位价，降价超阈值即标记
+            if not no_alert:
+                alert_res = print_price_alerts(
+                    history_csv, cat, current_time=crawl_time,
+                    prev_n=alert_prev, abs_th=alert_abs, pct_th=alert_pct)
+                if alert_csv and alert_res is not None:
+                    write_alert_csv(alert_res["alerts"], alert_csv)
+                    log(f"已导出价格异动 -> {alert_csv}")
 
-        # 抓取完成后，若历史文件已有数据且依然显著偏少，输出提示
-        history_avg_count = 0
-        try:
-            _rows, _times = read_history(history_csv)
-            _cat = cat if cat else "all"
-            _counts = []
-            for _t in _times:
-                if _t == crawl_time:
-                    continue
-                _ids = {r["cluster_id"] for r in _rows if r.get("category") == _cat and r["crawl_time"] == _t}
-                if _ids:
-                    _counts.append(len(_ids))
-            if _counts:
-                history_avg_count = sum(_counts) / len(_counts)
-        except Exception:
-            pass
+            # 抓取完成后，若历史文件已有数据且依然显著偏少，输出提示
+            history_avg_count = 0
+            try:
+                _rows, _times = read_history(history_csv)
+                _cat = cat if cat else "all"
+                # 一次遍历汇总各批次去重后的商品数，避免对每批次都扫全表
+                _by_time = {}
+                for _r in _rows:
+                    if _r.get("category") != _cat:
+                        continue
+                    _t = _r.get("crawl_time")
+                    if not _t or _t == crawl_time:
+                        continue
+                    _by_time.setdefault(_t, set()).add(_r["cluster_id"])
+                _counts = [len(v) for v in _by_time.values() if v]
+                if _counts:
+                    history_avg_count = sum(_counts) / len(_counts)
+            except Exception:
+                pass
 
-        if total == 0:
-            log("\n⚠️ 本次抓取结果为 0 条。")
-            log(f"   若持续为 0，请先确认分类 {cat or 'all'} 是否仍然有效，"
-                f"用 --list-filters 查看当前可用分类。")
-        elif history_avg_count >= 50 and total < history_avg_count * 0.5:
-            log(f"\n⚠️ 警告：本次仅抓取 {total} 条，低于历史均值 {history_avg_count:.0f} 的 50%。")
-            log("   建议在控制台或命令行使用 --pages 强制指定翻页深度，或重试抓取。")
+            if total == 0:
+                log("\n⚠️ 本次抓取结果为 0 条。")
+                log(f"   若持续为 0，请先确认分类 {cat or 'all'} 是否仍然有效，"
+                    f"用 --list-filters 查看当前可用分类。")
+            elif history_avg_count >= 50 and total < history_avg_count * 0.5:
+                log(f"\n⚠️ 警告：本次仅抓取 {total} 条，低于历史均值 {history_avg_count:.0f} 的 50%。")
+                log("   建议在控制台或命令行使用 --pages 强制指定翻页深度，或重试抓取。")
 
     log("\n" + "=" * 60)
     log(f"本次共获取唯一商品 {total} 条。")
