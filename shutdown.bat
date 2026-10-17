@@ -17,6 +17,7 @@ rem  2026-10-17 while still "succeeding". Always use SHUTDOWN_EXE.
 rem
 rem  Cancel window: shutdown /a
 rem  Manual test    : set SD_FORCE=1 then run this file
+rem  Custom delay   : set SD_DELAY=180 (seconds, default 60)
 rem ============================================================
 setlocal
 
@@ -24,6 +25,8 @@ cd /d "%~dp0"
 if not exist "logs" mkdir "logs"
 set "LOG=%~dp0logs\shutdown.log"
 set "SHUTDOWN_EXE=%SystemRoot%\System32\shutdown.exe"
+set "DELAY=60"
+if defined SD_DELAY set "DELAY=%SD_DELAY%"
 
 if not exist "%SHUTDOWN_EXE%" (
   echo [%date% %time%] FAILED, %SHUTDOWN_EXE% not found >> "%LOG%"
@@ -62,11 +65,11 @@ if "%PREVKEY%"=="%KEY%" exit /b 0
 
 echo [%date% %time%] triggered >> "%LOG%"
 
-"%SHUTDOWN_EXE%" /s /t 60 /c "BiliMonitor scheduled shutdown - cancel with: shutdown /a" >> "%LOG%" 2>&1
+"%SHUTDOWN_EXE%" /s /t %DELAY% /c "BiliMonitor scheduled shutdown - cancel with: shutdown /a" >> "%LOG%" 2>&1
 set "RC=%errorlevel%"
 
 if "%RC%"=="0" (
-  echo [%date% %time%] shutdown accepted, 60s countdown started >> "%LOG%"
+  echo [%date% %time%] shutdown accepted, %DELAY%s countdown started >> "%LOG%"
 ) else (
   echo [%date% %time%] FAILED, error code %RC% >> "%LOG%"
 )
