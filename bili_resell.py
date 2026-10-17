@@ -51,6 +51,12 @@ HEADERS = {
     "sec-fetch-site": "same-origin",
 }
 
+# 默认商品分类。B站 2026-10-13 前后下架了旧分类 898（3C数码），
+# 接口对失效分类不报错、只返回空 items，导致采集静默中断。
+# 现行分类见 get_home() 的 filterSheet.groups「商品分类」一项，
+# 其中只有 10115「键盘鼠标」还带 3C 属性（联名键鼠 + 鼠标垫）。
+DEFAULT_CATEGORY = "10115"
+
 _GLOBAL_SESSION = None
 
 def get_session(force_new=False):
@@ -649,7 +655,7 @@ def list_filters(home):
 
 
 def crawl_and_export(
-    category="898",
+    category=DEFAULT_CATEGORY,
     ip=None,
     sort="hot",
     pages=None,
@@ -826,7 +832,11 @@ def crawl_and_export(
         except Exception:
             pass
 
-        if history_avg_count >= 50 and total < history_avg_count * 0.5:
+        if total == 0:
+            log("\n⚠️ 本次抓取结果为 0 条。")
+            log(f"   若持续为 0，请先确认分类 {cat or 'all'} 是否仍然有效，"
+                f"用 --list-filters 查看当前可用分类。")
+        elif history_avg_count >= 50 and total < history_avg_count * 0.5:
             log(f"\n⚠️ 警告：本次仅抓取 {total} 条，低于历史均值 {history_avg_count:.0f} 的 50%。")
             log("   建议在控制台或命令行使用 --pages 强制指定翻页深度，或重试抓取。")
 
@@ -842,8 +852,8 @@ def main():
     )
     parser.add_argument("--list-filters", action="store_true",
                         help="仅列出支持的分类/IP筛选列表")
-    parser.add_argument("--category", default="898",
-                        help="分类 ID（默认 898=游戏3C数码，填 all 或空表示不限分类）")
+    parser.add_argument("--category", default=DEFAULT_CATEGORY,
+                        help=f"分类 ID（默认 {DEFAULT_CATEGORY}=键盘鼠标，填 all 或空表示不限分类）")
     parser.add_argument("--ip", default=None,
                         help="IP/品牌 ID，可通过 --list-filters 查看")
     parser.add_argument("--sort", default="hot",

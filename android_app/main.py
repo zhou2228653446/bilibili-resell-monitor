@@ -1367,7 +1367,7 @@ class ResellMonitorMobile(App):
         self.page_render_limit = 35
 
         # 抓取控制台配置（与电脑端对齐）
-        self.crawl_category = "898"       # 默认 3C数码
+        self.crawl_category = "10115"     # 默认 键盘鼠标
         self.crawl_sort = "hot"           # 默认 综合推荐
         self.crawl_pages = 15             # 默认 常规 15页
 
@@ -1899,7 +1899,7 @@ class ResellMonitorMobile(App):
                                size_hint=(1, None), height=dp(168),
                                bg_color=CLR_CARD, border_color=CLR_BORDER, radius=dp(12))
 
-        # A. 分类维度选择 (对齐电脑端 898/142/807/175/all)
+        # A. 分类维度选择 (对齐电脑端 10115/10037/10035/10009/all)
         cat_scroll = ScrollView(size_hint=(1, None), height=dp(28),
                                 do_scroll_x=True, do_scroll_y=False, bar_width=0)
         cat_box = BoxLayout(orientation="horizontal", size_hint_x=None, spacing=dp(5),
@@ -1912,10 +1912,10 @@ class ResellMonitorMobile(App):
 
         self.cat_chip_btns = []
         categories = [
-            ("3C数码", "898"),
-            ("模玩手办", "142"),
-            ("拼装模型", "807"),
-            ("动漫周边", "175"),
+            ("键盘鼠标", "10115"),
+            ("潮玩", "10037"),
+            ("卡牌", "10035"),
+            ("谷子", "10009"),
             ("全站商品", "all"),
         ]
         for name, cid in categories:
@@ -2074,7 +2074,7 @@ class ResellMonitorMobile(App):
             self._repopulate_list()
 
     def _get_cat_name(self, cid):
-        names = {"898": "3C数码", "142": "模玩手办", "807": "拼装模型", "175": "动漫周边", "all": "全站商品"}
+        names = {"10115": "键盘鼠标", "10037": "潮玩", "10035": "卡牌", "10009": "谷子", "all": "全站商品"}
         return names.get(str(cid), str(cid))
 
     def _get_sort_name(self, scode):

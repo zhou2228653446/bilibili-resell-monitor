@@ -157,7 +157,7 @@ schedule_lock = threading.Lock()
 schedule_state = {
     "enabled": False,
     "interval_minutes": 30,
-    "category": "898",
+    "category": "10115",
     "sort": "mostListings",
     "last_run": None,
     "next_run": None,
@@ -340,7 +340,7 @@ def get_latest_data():
     meta = {
         "total": 0,
         "fetched_at": "",
-        "category": "898",
+        "category": "10115",
         "sort": "hot"
     }
 
@@ -586,7 +586,7 @@ def get_product_history(cluster_id):
     }
 
 
-def run_crawl_thread(category="898", sort="mostListings", pages=None):
+def run_crawl_thread(category="10115", sort="mostListings", pages=None):
     """在独立后台线程中执行抓取并记录实时输出。"""
     global crawl_state
 
@@ -671,6 +671,12 @@ def run_crawl_thread(category="898", sort="mostListings", pages=None):
                 alerts = latest_data.get("alerts", [])
                 total = len(latest_data.get("products", []))
                 notifier.process_and_send_alerts(alerts, total_items_count=total)
+                # 采集异常告警：B站对失效分类不报错、只返回空数组，
+                # 不主动告警就会静默中断（2026-10-13 分类 898 下线即如此）
+                if total == 0:
+                    notifier.notify_collect_anomaly(
+                        0, category=category,
+                        reason="本次抓取返回 0 条，商品分类可能已失效")
             except Exception as notify_err:
                 print(f"[Warn] 自动推送捡漏消息异常: {notify_err}", file=sys.stderr)
 
@@ -1229,7 +1235,7 @@ class DashboardHTTPHandler(http.server.SimpleHTTPRequestHandler):
         except Exception:
             params = {}
 
-        category = params.get("category", "898")
+        category = params.get("category", "10115")
         sort = params.get("sort", "hot")
         pages = params.get("pages", None)
 

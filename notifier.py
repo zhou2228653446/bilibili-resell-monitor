@@ -35,6 +35,7 @@ NOTIFY_CONFIG_PATH = os.path.join(BASE_DIR, "notify_config.json")
 PUSHED_CACHE_PATH = os.path.join(BASE_DIR, "pushed_alerts.json")
 HISTORY_CSV_PATH = os.path.join(BASE_DIR, "3c_products_history.csv")
 CURRENT_CSV_PATH = os.path.join(BASE_DIR, "3c_products.csv")
+ANOMALY_STATE_PATH = os.path.join(BASE_DIR, "collect_anomaly_state.json")
 
 DEFAULT_CONFIG = {
     "enabled": False,
@@ -502,6 +503,63 @@ def send_test_message(config=None):
     sub_title = "已开启「仅推送低于上次成交价」" if only_below_deal else f"当前共 {len(current_alerts)} 件降价好物"
     html = build_clean_email_html(current_alerts, f"🔔 微信消息推送测试 ({sub_title})", f"测试时间：{now_str} · 点击任意链接即可手机打开 B站 抢购")
     return send_unified_message(channel, title, md, config, html_content=html)
+
+
+def notify_collect_anomaly(total, category=None, reason=None, cooldown_seconds=6 * 3600):
+    """采集异常告警：抓到 0 条时主动推送，避免"接口悄悄返回空数组"导致静默中断。
+
+    背景：B 站对失效的分类 ID 不报错，只返回 items=[]，爬虫会误判为"已抓完"，
+    于是每天写入 0 条却毫无提示。2026-10-13 分类 898 下线就是这么静默了 4 天。
+
+    同一分类在 cooldown 内只推送一次，避免 10 分钟一轮的巡检把手机刷屏。
+    """
+    cfg = load_notify_config()
+    if not cfg.get("enabled"):
+        return False, "推送功能未开启"
+
+    key = str(category or "all")
+    now = time.time()
+    try:
+        with open(ANOMALY_STATE_PATH, "r", encoding="utf-8") as f:
+            state = json.load(f)
+        if not isinstance(state, dict):
+            state = {}
+    except Exception:
+        state = {}
+
+    last = float(state.get(key) or 0)
+    if cooldown_seconds and now - last < cooldown_seconds:
+        return True, "处于告警冷却期，跳过"
+
+    now_str = time.strftime("%Y-%m-%d %H:%M:%S")
+    lines = [
+        "⚠️【B站转售 · 采集异常】",
+        f"⏰ 巡检时间：{now_str}",
+        f"📦 商品分类：{key}",
+        f"📉 本次抓取：{total} 条",
+    ]
+    if reason:
+        lines.append(f"🔍 判断：{reason}")
+    lines.append("")
+    lines.append("常见原因：分类 ID 已失效 / 接口改版 / 被频控拦截。")
+    lines.append("排查：运行 python bili_resell.py --list-filters 看分类是否还在。")
+
+    channel = cfg.get("channel", "qq_email")
+    title = "⚠️【B站转售 · 采集异常】"
+    ok, msg = send_unified_message(channel, title, "\n".join(lines), cfg)
+
+    if ok:
+        state[key] = now
+        try:
+            with open(ANOMALY_STATE_PATH, "w", encoding="utf-8") as f:
+                json.dump(state, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+        print(f"[Notifier] 已推送采集异常告警（分类 {key}）")
+    else:
+        print(f"[Notifier] 采集异常告警推送失败: {msg}", file=sys.stderr)
+
+    return ok, msg
 
 
 def process_and_send_alerts(alerts, total_items_count=None, force=False):

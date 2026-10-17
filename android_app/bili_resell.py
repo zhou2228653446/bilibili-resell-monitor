@@ -673,8 +673,8 @@ def main():
     parser.add_argument("--sort", default="hot",
                         choices=["hot", "mostListings", "priceFirst"],
                         help="排序: hot=热门, mostListings=在售最多, priceFirst=价格优先")
-    parser.add_argument("--category", default="898",
-                        help="商品分类 ID (见 --list-filters)，默认 898=3c数码；传 all 表示全部")
+    parser.add_argument("--category", default="10115",
+                        help="商品分类 ID (见 --list-filters)，默认 10115=键盘鼠标；传 all 表示全部")
     parser.add_argument("--ip", default=None, help="IP 分区 ID (见 --list-filters)；传 all 表示全部")
     parser.add_argument("--list-filters", action="store_true",
                         help="仅列出可筛选的排序/分类/IP 取值后退出")
@@ -699,7 +699,7 @@ def main():
     parser.add_argument("--alert-csv", default=None,
                         help="将价格异动商品导出为 CSV(覆盖写入)")
 def crawl_and_export(
-    category="898",
+    category="10115",
     ip=None,
     sort="hot",
     pages=None,
@@ -892,8 +892,8 @@ def main():
     )
     parser.add_argument("--list-filters", action="store_true",
                         help="仅列出支持的分类/IP筛选列表")
-    parser.add_argument("--category", default="898",
-                        help="分类 ID（默认 898=游戏3C数码，填 all 或空表示不限分类）")
+    parser.add_argument("--category", default="10115",
+                        help="分类 ID（默认 10115=键盘鼠标，填 all 或空表示不限分类）")
     parser.add_argument("--ip", default=None,
                         help="IP/品牌 ID，可通过 --list-filters 查看")
     parser.add_argument("--sort", default="hot",

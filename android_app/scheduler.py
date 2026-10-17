@@ -39,7 +39,7 @@ class AutoCrawlScheduler:
         self.config = {
             "enabled": False,
             "interval_minutes": 30,
-            "category": "898",
+            "category": "10115",
             "sort": "hot",
             "pages": 15,
             "last_run": "",
@@ -136,7 +136,7 @@ class AutoCrawlScheduler:
                 "%H:%M:%S", time.localtime(now + interval_sec)
             )
             self.save_config()
-            cat = self.config.get("category", "898")
+            cat = self.config.get("category", "10115")
             sort = self.config.get("sort", "hot")
             pages = self.config.get("pages", 15)
 
