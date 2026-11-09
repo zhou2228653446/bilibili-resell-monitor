@@ -438,15 +438,7 @@
         <div class="flex flex-wrap items-center gap-2">
           <!-- 分类筛选 -->
           <select id="categoryFilter" class="px-3 py-2 text-xs font-medium rounded-xl bg-slate-50 dark:bg-[#12141c] border border-slate-200 dark:border-slate-700/80 focus:outline-none focus:ring-2 focus:ring-pink-500/40">
-            <option value="all">全部分类</option>
-            <option value="898" selected>3C数码 (898)</option>
-            <option value="142">手办 (142)</option>
-            <option value="807">模型 (807)</option>
-            <option value="175">周边 (175)</option>
-            <option value="893">四驱车/拼装 (893)</option>
-            <option value="889">桌游 (889)</option>
-            <option value="121">Q版手办 (121)</option>
-            <option value="848">毛绒娃娃 (848)</option>
+            <option value="all" selected>全部分类</option>
           </select>
 
           <!-- 排序规则 -->
@@ -688,11 +680,7 @@
         <div>
           <label class="block text-[11px] font-semibold text-slate-500 mb-1">目标分类</label>
           <select id="crawlCategory" class="w-full text-xs px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-            <option value="898" selected>3C数码 (898)</option>
-            <option value="142">手办 (142)</option>
-            <option value="807">模型 (807)</option>
-            <option value="175">周边 (175)</option>
-            <option value="all">全部分类</option>
+            <option value="all" selected>全部分类</option>
           </select>
         </div>
         <div>
@@ -783,10 +771,7 @@
           <div>
             <label class="block text-[11px] font-semibold text-slate-500 mb-1">巡检分类</label>
             <select id="scheduleCategory" class="w-full text-xs px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-              <option value="898" selected>3C数码 (898)</option>
-              <option value="142">手办 (142)</option>
-              <option value="807">模型 (807)</option>
-              <option value="all">全部分类</option>
+              <option value="all" selected>全部分类</option>
             </select>
           </div>
           <div>
@@ -1263,6 +1248,9 @@
         allProducts = data.products || [];
         alertsData = data.alerts || [];
 
+        // 只有整批商品都带分类时，按分类筛选才有意义
+        updateCategoryFilterState(allProducts.length > 0 && allProducts.every(p => p.category));
+
         // 渲染统计卡片
         const stats = data.stats || {};
         els.statTotal.textContent = stats.total_count || 0;
@@ -1500,6 +1488,11 @@
 
         // 仅看低于原价3折
         if (onlyBelowThreeDiscount && !isBelowThreeDiscount(p)) {
+          return false;
+        }
+
+        // 分类过滤（数据不带单品分类时下拉框已禁用，这里自然全部通过）
+        if (cat !== 'all' && String(p.category || '') !== String(cat)) {
           return false;
         }
 
@@ -2277,6 +2270,68 @@
     }
 
     // 10. 定时巡检设置逻辑
+    // ---- 分类清单：从后端实时拉取，避免写死导致下拉框停在失效编号 ----
+    // 后端 /api/categories 不可用时（旧进程、接口异常）退回这份兜底清单，
+    // 至少不会把下拉框留空。真正的权威列表始终以后端实时返回为准。
+    const FALLBACK_CATEGORIES = [
+      { id: '10009', name: '谷子' }, { id: '10002', name: '正比手办' },
+      { id: '10001', name: '景品' }, { id: '10085', name: '拼装模型' },
+      { id: '10012', name: '文具' }, { id: '10035', name: '卡牌' },
+      { id: '10068', name: '独家' }, { id: '10084', name: '成品模型' },
+      { id: '10017', name: '毛绒玩偶' }, { id: '10003', name: 'Q版手办' },
+      { id: '10037', name: '潮玩' }, { id: '10010', name: '生活用品' },
+      { id: '10004', name: '可动手办' }, { id: '10107', name: '一番赏' },
+      { id: '10006', name: '雕像' }, { id: '10115', name: '键盘鼠标' },
+      { id: '10005', name: '盒蛋扭蛋' }, { id: '10029', name: '画集' },
+      { id: '10028', name: '漫画' }, { id: '10095', name: '挂画海报' },
+    ];
+    let CATEGORY_LIST = [];
+    let DEFAULT_CATEGORY = '10115';
+
+    function fillCategorySelect(sel, preferred) {
+      if (!sel) return;
+      const want = String(preferred || sel.value || 'all');
+      sel.innerHTML = '<option value="all">全部分类</option>';
+      CATEGORY_LIST.forEach(c => {
+        const o = document.createElement('option');
+        o.value = c.id;
+        o.textContent = `${c.name} (${c.id})`;
+        sel.appendChild(o);
+      });
+      sel.value = [...sel.options].some(o => o.value === want) ? want : 'all';
+    }
+
+    async function loadCategories() {
+      try {
+        const res = await fetch('/api/categories');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        CATEGORY_LIST = data.categories || [];
+        DEFAULT_CATEGORY = data.default || DEFAULT_CATEGORY;
+        if (data.source !== 'live') {
+          console.warn('分类清单来自兜底数据，可能不是最新：', data.fetched_at);
+        }
+      } catch (err) {
+        console.error('获取分类清单失败，使用兜底清单:', err);
+      }
+      if (!CATEGORY_LIST.length) CATEGORY_LIST = FALLBACK_CATEGORIES;
+      fillCategorySelect(els.categoryFilter, 'all');
+      fillCategorySelect(els.crawlCategory, DEFAULT_CATEGORY);
+      fillCategorySelect(els.scheduleCategory, DEFAULT_CATEGORY);
+    }
+
+    // 「全部分类」巡检时 B站 feed 不返回单品分类，筛选无法生效，
+    // 直接禁用下拉框并说明原因，避免选了类目却得到一片空白。
+    function updateCategoryFilterState(hasItemCat) {
+      const sel = els.categoryFilter;
+      if (!sel) return;
+      sel.disabled = !hasItemCat;
+      sel.title = hasItemCat
+        ? '按商品分类筛选'
+        : '当前巡检为「全部分类」，B站接口不返回单品分类，无法按分类筛选';
+      if (!hasItemCat) sel.value = 'all';
+    }
+
     async function loadScheduleConfig() {
       try {
         const res = await fetch('/api/schedule');
@@ -2294,7 +2349,7 @@
           els.scheduleIntervalSelect.appendChild(opt);
         }
         els.scheduleIntervalSelect.value = iv;
-        els.scheduleCategory.value = cfg.category || '898';
+        els.scheduleCategory.value = cfg.category || DEFAULT_CATEGORY;
         els.scheduleSort.value = cfg.sort || 'hot';
         els.scheduleLastRun.textContent = cfg.last_run || '从未';
         els.scheduleNextRun.textContent = cfg.next_run || (cfg.enabled ? '计算中...' : '已停用');
@@ -2598,9 +2653,9 @@
       });
     }
 
-    // 初始加载
+    // 初始加载：分类清单要先于巡检配置，否则下拉框还没选项，回填会失败
+    loadCategories().then(loadScheduleConfig);
     loadData();
-    loadScheduleConfig();
     loadNotifyConfig();
     loadImgCacheStat();
     startGlobalWatcher();

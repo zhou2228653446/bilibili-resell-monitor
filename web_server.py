@@ -449,6 +449,70 @@ def load_history_index():
         return [], {}
 
 
+# ---------------------------------------------------------------
+# 商品分类清单
+#
+# B站会调整品类编号（2026-10 把 898 那套换成 100xx 体系，2026-11
+# 又把「鞋靴箱包」换成「挂画海报」），前端写死就一定会过期。
+# 这里从首页接口现拉，缓存一小时，拉不到再退回兜底清单。
+# ---------------------------------------------------------------
+CATEGORIES_TTL_SECONDS = 3600
+
+FALLBACK_CATEGORIES = [
+    ("10009", "谷子"), ("10002", "正比手办"), ("10001", "景品"),
+    ("10085", "拼装模型"), ("10012", "文具"), ("10035", "卡牌"),
+    ("10068", "独家"), ("10084", "成品模型"), ("10017", "毛绒玩偶"),
+    ("10003", "Q版手办"), ("10037", "潮玩"), ("10010", "生活用品"),
+    ("10004", "可动手办"), ("10107", "一番赏"), ("10006", "雕像"),
+    ("10115", "键盘鼠标"), ("10005", "盒蛋扭蛋"), ("10029", "画集"),
+    ("10028", "漫画"), ("10095", "挂画海报"),
+]
+
+_categories_cache = {"at": 0.0, "data": None}
+_categories_lock = threading.Lock()
+
+
+def get_categories(force=False):
+    """返回 {categories, default, source, fetched_at}。"""
+    now = time.time()
+    with _categories_lock:
+        cached = _categories_cache["data"]
+        if not force and cached and (now - _categories_cache["at"] < CATEGORIES_TTL_SECONDS):
+            return cached
+
+    items, source = [], "fallback"
+    try:
+        if bili_resell and hasattr(bili_resell, "get_home"):
+            home = bili_resell.get_home()
+            groups = (home.get("filterSheet") or {}).get("groups") or []
+            for g in groups:
+                if (g.get("name") or "") != "商品分类":
+                    continue
+                for o in g.get("options") or []:
+                    cid, name = o.get("id"), o.get("name")
+                    if cid and name:
+                        items.append({"id": str(cid), "name": str(name)})
+                break
+        if items:
+            source = "live"
+    except Exception as e:
+        print(f"[Warn] 拉取分类清单失败，改用兜底: {e}", file=sys.stderr)
+
+    if not items:
+        items = [{"id": i, "name": n} for i, n in FALLBACK_CATEGORIES]
+
+    data = {
+        "categories": items,
+        "default": getattr(bili_resell, "DEFAULT_CATEGORY", "10115"),
+        "source": source,
+        "fetched_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    with _categories_lock:
+        _categories_cache["at"] = now
+        _categories_cache["data"] = data
+    return data
+
+
 def get_latest_data():
     """读取并汇总最新的商品数据、统计指标、走势及降价告警。"""
     products = []
@@ -672,6 +736,16 @@ def get_latest_data():
             else:
                 a["latest_deal_price"] = None
                 a["deal_updated_at"] = None
+
+    # 给每件商品补上分类标签，供前端「分类筛选」使用。
+    # 按具体分类巡检时整批都是同一类；「全部分类」模式下 B站 feed 不返回
+    # 单品分类，只能留空（前端会据此禁用筛选下拉框，避免给出空结果）。
+    _item_cat = (meta.get("category") or "").strip()
+    if _item_cat in ("", "all", "None"):
+        _item_cat = ""
+    for _p in products:
+        if not _p.get("category"):
+            _p["category"] = _item_cat
 
     return {
         "meta": meta,
@@ -944,6 +1018,8 @@ class DashboardHTTPHandler(http.server.SimpleHTTPRequestHandler):
             self.handle_api_crawl_status()
         elif path == "/api/schedule":
             self.handle_api_get_schedule()
+        elif path == "/api/categories":
+            self.handle_api_categories()
         elif path == "/api/notify/config":
             self.handle_api_get_notify_config()
         elif path == "/api/imgcache/stat":
@@ -1000,6 +1076,13 @@ class DashboardHTTPHandler(http.server.SimpleHTTPRequestHandler):
             self.handle_api_imgcache_clear()
         else:
             self.send_error(404, "Endpoint not found")
+
+    def handle_api_categories(self):
+        """返回 B站当前的商品分类清单，供前端下拉框动态渲染。"""
+        try:
+            self.send_json(200, get_categories())
+        except Exception as e:
+            self.send_json(500, {"error": str(e)})
 
     def handle_api_get_schedule(self):
         with schedule_lock:
