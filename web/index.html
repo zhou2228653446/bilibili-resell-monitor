@@ -2139,8 +2139,12 @@
           body: JSON.stringify(payload)
         });
         if (!res.ok) {
-          const err = await res.json();
-          alert(err.error || '启动失败');
+          // 远程弱网下响应体可能被截断，直接 json() 会抛出难懂的天书错误，
+          // 这里先读文本再尝试解析，解析失败就把原始内容亮出来
+          const text = await res.text();
+          let err = null;
+          try { err = JSON.parse(text); } catch (e) { /* 非 JSON 响应 */ }
+          alert((err && err.error) || `启动失败（HTTP ${res.status}：${(text || '空响应').slice(0, 80)}）`);
           return;
         }
         pollCrawlStatus();
@@ -2282,8 +2286,8 @@
       { id: '10037', name: '潮玩' }, { id: '10010', name: '生活用品' },
       { id: '10004', name: '可动手办' }, { id: '10107', name: '一番赏' },
       { id: '10006', name: '雕像' }, { id: '10115', name: '键盘鼠标' },
-      { id: '10005', name: '盒蛋扭蛋' }, { id: '10029', name: '画集' },
-      { id: '10028', name: '漫画' }, { id: '10095', name: '挂画海报' },
+      { id: '10005', name: '盒蛋扭蛋' }, { id: '10095', name: '挂画海报' },
+      { id: '10124', name: '配饰' }, { id: '10104', name: '数码配件' },
     ];
     let CATEGORY_LIST = [];
     let DEFAULT_CATEGORY = '10115';

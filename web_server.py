@@ -470,10 +470,38 @@ FALLBACK_CATEGORIES = [
 
 _categories_cache = {"at": 0.0, "data": None}
 _categories_lock = threading.Lock()
+CATEGORIES_CACHE_PATH = os.path.join(BASE_DIR, "categories_cache.json")
+
+
+def _load_categories_from_disk():
+    """读上次成功拉到的分类清单（接口失败时的兜底，永远比写死的新）。"""
+    try:
+        with open(CATEGORIES_CACHE_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict) and d.get("categories"):
+            return d
+    except Exception:
+        pass
+    return None
+
+
+def _save_categories_to_disk(data):
+    """把成功拉到的清单落盘，B站接口挂掉时它就是最新的兜底。"""
+    try:
+        with open(CATEGORIES_CACHE_PATH, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+    except Exception as e:
+        print(f"[Warn] 分类清单写入本地缓存失败: {e}", file=sys.stderr)
 
 
 def get_categories(force=False):
-    """返回 {categories, default, source, fetched_at}。"""
+    """返回 {categories, default, source, fetched_at}。
+
+    source 取值：
+      live    刚从 B站接口拉到（最可信）
+      cached  接口失败，退回上一次成功拉取的落盘清单
+      fallback 连落盘清单都没有，用写死的兜底（仅在首次部署且接口失败时出现）
+    """
     now = time.time()
     with _categories_lock:
         cached = _categories_cache["data"]
@@ -496,9 +524,18 @@ def get_categories(force=False):
         if items:
             source = "live"
     except Exception as e:
-        print(f"[Warn] 拉取分类清单失败，改用兜底: {e}", file=sys.stderr)
+        print(f"[Warn] 拉取分类清单失败: {e}", file=sys.stderr)
 
     if not items:
+        on_disk = _load_categories_from_disk()
+        if on_disk:
+            # 有落盘的历史清单，直接原样返回（source/fetched_at 都用当时的）
+            data = on_disk
+            data["source"] = "cached"
+            with _categories_lock:
+                _categories_cache["at"] = now
+                _categories_cache["data"] = data
+            return data
         items = [{"id": i, "name": n} for i, n in FALLBACK_CATEGORIES]
 
     data = {
@@ -507,6 +544,8 @@ def get_categories(force=False):
         "source": source,
         "fetched_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
+    if source == "live":
+        _save_categories_to_disk(data)
     with _categories_lock:
         _categories_cache["at"] = now
         _categories_cache["data"] = data
