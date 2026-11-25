@@ -1899,6 +1899,19 @@
       return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
     }
 
+    // 坐标轴价格标签：Chart.js 线性轴的刻度是浮点计算出来的，
+    // 直接拼接会得到「¥0.15800000000000003」这种二进制尾数。
+    // 统一保留 3 位小数再去掉末尾的 0（0.15 → 0.15，0.142 → 0.142）。
+    function fmtAxisPrice(v) {
+      const n = Number(v);
+      if (!isFinite(n)) return '';
+      let s = n.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
+      const dot = s.indexOf('.');
+      if (dot < 0) return `¥${s}`;
+      if (s.length - dot - 1 < 2) s = n.toFixed(2);
+      return `¥${s}`;
+    }
+
     function renderHistoryChart(points, mode) {
       const ctx = document.getElementById('priceHistoryChart').getContext('2d');
       if (priceChart) priceChart.destroy();
@@ -1913,12 +1926,13 @@
       // 真实时间轴：x 用毫秒时间戳，两点间距与真实采集间隔一致。
       // 深夜关机、漏抓造成的断档会自然拉开，不再伪装成连续。
       // 30 天视图按天聚合：只画「日最低价」和「日均价」两条线。
+      const hasPrice = (v) => v !== null && v !== undefined && isFinite(Number(v));
       const dataValues = isDaily
-        ? points.filter(p => p.ts).map(p => ({
+        ? points.filter(p => p.ts && hasPrice(p.min_num)).map(p => ({
             x: p.ts, y: p.min_num, avg: p.avg_num,
             last: p.last_num, samples: p.samples, date: p.date
           }))
-        : points.filter(p => p.ts).map(p => ({ x: p.ts, y: p.price_num }));
+        : points.filter(p => p.ts && hasPrice(p.price_num)).map(p => ({ x: p.ts, y: p.price_num }));
 
       const isDark = document.documentElement.classList.contains('dark');
       const gridColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
@@ -1979,13 +1993,12 @@
                   return isDaily ? (raw.date || fmtTs(items[0].parsed.x)) : fmtTs(items[0].parsed.x);
                 },
                 label: (c) => {
-                  if (!isDaily) return ` 在售价: ¥${Number(c.parsed.y).toFixed(2)}`;
+                  if (!isDaily) return ` 在售价: ${fmtAxisPrice(c.parsed.y)}`;
                   const r = c.raw || {};
-                  const fmt = (v) => (v === undefined || v === null ? '--' : Number(v).toFixed(2));
                   return [
-                    ` 最低 ¥${fmt(r.y)}`,
-                    ` 均价 ¥${fmt(r.avg)}`,
-                    ` 当日末次 ¥${fmt(r.last)}`,
+                    ` 最低 ${fmtAxisPrice(r.y)}`,
+                    ` 均价 ${fmtAxisPrice(r.avg)}`,
+                    ` 当日末次 ${fmtAxisPrice(r.last)}`,
                     ` 样本 ${r.samples} 次`
                   ];
                 }
@@ -2009,7 +2022,7 @@
               ticks: {
                 color: textColor,
                 font: { size: 10 },
-                callback: (val) => `¥${val}`
+                callback: (val) => fmtAxisPrice(val)
               }
             }
           }
@@ -2117,7 +2130,7 @@
               ticks: {
                 color: textColor,
                 font: { size: 10 },
-                callback: (val) => `¥${val}`
+                callback: (val) => fmtAxisPrice(val)
               }
             }
           }
