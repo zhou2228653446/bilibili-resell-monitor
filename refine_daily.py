@@ -86,6 +86,7 @@ def main():
     ap.add_argument("--verify", action="store_true", help="抽样重算并比对")
     ap.add_argument("--samples", type=int, default=200, help="校验抽样商品数，默认 200")
     ap.add_argument("--stats", action="store_true", help="只打印视图规模")
+    ap.add_argument("--daily", action="store_true", help="只重算全部分片的日汇总（不改偏移）")
     ap.add_argument("--force", action="store_true", help="即使看板正在抓取也继续")
     ap.add_argument("--dry-run", action="store_true", help="只报告将要处理多少，不落盘")
     args = ap.parse_args()
@@ -129,6 +130,21 @@ def main():
             print(f"原始 {human(raw_size)}，已处理 {view.offset:,}，待处理 {human(raw_size - view.offset)}")
         else:
             print(f"视图不存在，将全量处理 {human(raw_size)}")
+        return 0
+
+    if args.daily:
+        if not os.path.exists(os.path.join(view.view_dir, "meta.json")):
+            print("视图不存在，先运行 --rebuild")
+            return 1
+        view.load()
+        shards = sorted({data_view.shard_of(cid) for cid in view.catalog})
+        print(f"重算 {len(shards)} 个分片的日汇总 …")
+        t0 = time.time()
+        for i, shard in enumerate(shards, 1):
+            view.write_daily_shard(shard)
+            if i % 20 == 0:
+                print(f"  {i}/{len(shards)} …", flush=True)
+        print(f"完成，耗时 {time.time() - t0:.1f}s")
         return 0
 
     if args.rebuild:

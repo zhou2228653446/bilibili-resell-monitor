@@ -301,15 +301,20 @@ class DataView:
         return by_day
 
     def write_daily_shard(self, shard):
-        """重写一个分片的日汇总：读取分片明细 → 按 (商品, 日期) 聚合。"""
-        per_cid = defaultdict(lambda: defaultdict(list))
+        """重写一个分片的日汇总：读取分片明细 → 按 (商品, 日期) 聚合。
+
+        按 crawl_time 去重：原始文件里存在极少量重复行（如 2026-11-25
+        13:06:40 那批，是白天修复损坏尾部时的残留），不去重会让样本数虚高，
+        也会和读取接口的去重口径不一致。
+        """
+        per_cid = defaultdict(lambda: defaultdict(dict))
         for r in self._iter_shard_rows(self.base, shard):
             cid = r.get("cluster_id", "")
             t = r.get("crawl_time", "")
             p = parse_cents(r.get("price"))
             if p is None or not t:
                 continue
-            per_cid[cid][t[:10]].append((t, p))
+            per_cid[cid][t[:10]][t] = p
 
         path = self.daily_path(shard)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -323,7 +328,7 @@ class DataView:
                     for day in sorted(by_day)[:-DAILY_KEEP_DAYS]:
                         del by_day[day]
                 for day in sorted(by_day):
-                    pts = sorted(by_day[day])
+                    pts = sorted(by_day[day].items())      # (时间, 价格)，已去重
                     prices = [p for _t, p in pts]
                     w.writerow([day, cid, min(prices),
                                 int(round(sum(prices) / len(prices))),
@@ -492,7 +497,7 @@ class DataView:
         for cid in picked:
             by_shard[shard_of(cid)].add(cid)
 
-        raw_daily = defaultdict(lambda: defaultdict(list))
+        raw_daily = defaultdict(lambda: defaultdict(dict))
         raw_rows = defaultdict(list)
         raw_last = {}
         raw_ref = {}     # 最后一个非空原价（视图刻意保留，避免被空值覆盖）
@@ -503,7 +508,8 @@ class DataView:
                 continue
             p = parse_cents(row["price"])
             if p is not None:
-                raw_daily[row["cid"]][row["date"]].append((row["t"], p))
+                # 用 (日期 -> {时间: 价格}) 去重，与日汇总口径一致
+                raw_daily[row["cid"]][row["date"]][row["t"]] = p
             raw_rows[row["cid"]].append((row["t"], row["price"]))
             raw_last[row["cid"]] = row
             if row["ref"]:
@@ -535,7 +541,7 @@ class DataView:
         for cid in sorted(picked):
             want = {}
             for day, pts in raw_daily.get(cid, {}).items():
-                prices = [p for _t, p in pts]
+                prices = [p for _t, p in sorted(pts.items())]
                 want[day] = (min(prices), int(round(sum(prices) / len(prices))),
                              prices[-1], len(prices))
             checks += 1
