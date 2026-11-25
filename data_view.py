@@ -502,7 +502,9 @@ class DataView:
         raw_last = {}
         raw_ref = {}     # 最后一个非空原价（视图刻意保留，避免被空值覆盖）
         raw_title = {}
-        for fields, _end in self.iter_records(0):
+        for fields, end in self.iter_records(0):
+            if self.offset and end > self.offset:
+                break          # 只比对视图已消化的区间，之后的批次由下次提炼处理
             row = self._norm(fields)
             if row is None or row["cid"] not in picked:
                 continue

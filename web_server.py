@@ -358,15 +358,15 @@ def _view_batch_rows(v, batch, cat, t):
     不缓存的话每次请求都要重建 1.5 万个字典。
     """
     items = batch.get("items") or {}
+    cache_key = (t, cat)
     key = (id(batch), len(items))
-    cached = _view_rows_cache.get(t)
+    cached = _view_rows_cache.get(cache_key)
     if cached and cached["key"] == key:
         return cached["rows"]
     rows = [_view_row(v, t, cat, cid, vals) for cid, vals in items.items()]
-    _view_rows_cache[t] = {"key": key, "rows": rows}
     if len(_view_rows_cache) > 32:
         _view_rows_cache.clear()
-        _view_rows_cache[t] = {"key": key, "rows": rows}
+    _view_rows_cache[cache_key] = {"key": key, "rows": rows}
     return rows
 
 
