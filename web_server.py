@@ -10,7 +10,9 @@ B站会员购转售数据看板 Web 服务器
 """
 
 import argparse
+import array
 import csv
+import functools
 import gzip
 import http.server
 import io
@@ -26,6 +28,8 @@ import time
 import urllib.parse
 import urllib.request
 import webbrowser
+
+import data_view
 
 # JSON 响应 gzip 压缩配置
 _GZIP_MIN_BYTES = 4096   # 小于该体积不压缩（压缩收益不足）
@@ -288,8 +292,13 @@ def ddns_worker():
             print(f"[Warn] DDNS 检测失败: {e}", file=sys.stderr)
 
 
+@functools.lru_cache(maxsize=65536)
 def parse_price(s):
-    """从价格字符串中提取数值。"""
+    """从价格字符串中提取数值。
+
+    价格字符串高度重复（同一件商品每轮都是同一个价），而历史上限不过
+    几千个不同取值，加个缓存能把 /api/data 里的正则解析开销抹掉。
+    """
     if not s:
         return None
     if isinstance(s, (int, float)):
@@ -322,6 +331,180 @@ _history_cache = {
 }
 _history_cache_lock = threading.Lock()   # 保护缓存读写
 _history_build_lock = threading.Lock()   # 串行化重建，避免并发重复解析
+
+
+# ---------------------------------------------------------------
+# 提炼视图（data_view.py）
+#
+# 历史明细每天增长上百 MB，全量解析进内存不现实（实测 2.2GB / 51 秒）。
+# 改为读 view/：商品目录 + 最近几批精确价常驻，单商品的逐次/按天数据
+# 按需从分片文件读。视图缺失或 USE_HISTORY_VIEW=0 时回退到上面的整表解析。
+# ---------------------------------------------------------------
+USE_HISTORY_VIEW = os.environ.get("USE_HISTORY_VIEW", "1") != "0"
+VIEW_REFRESH_GAP = 30 * 1024 * 1024      # 落后超过 30MB 就先跑一次提炼作业
+REFINE_INTERVAL_SECONDS = 24 * 3600      # 每日提炼（关机在 0 点，只能靠启动/定时补）
+
+_view = None
+_view_lock = threading.RLock()
+_tail_points = {}     # cid -> [array('i') 价格分, array('i') 批次序号]
+_tail_seq = []        # 批次时间列表，下标即批次序号
+_view_rows_cache = {}  # 批次时间 -> {"key": (对象, 条目数), "rows": [行字典]}
+
+
+def _view_batch_rows(v, batch, cat, t):
+    """把一批的紧凑条目还原成行字典，并按「批次对象 + 条目数」缓存。
+
+    同一批次会被每次 /api/data 反复用到（走势 2 批 + 告警 4 批），
+    不缓存的话每次请求都要重建 1.5 万个字典。
+    """
+    items = batch.get("items") or {}
+    key = (id(batch), len(items))
+    cached = _view_rows_cache.get(t)
+    if cached and cached["key"] == key:
+        return cached["rows"]
+    rows = [_view_row(v, t, cat, cid, vals) for cid, vals in items.items()]
+    _view_rows_cache[t] = {"key": key, "rows": rows}
+    if len(_view_rows_cache) > 32:
+        _view_rows_cache.clear()
+        _view_rows_cache[t] = {"key": key, "rows": rows}
+    return rows
+
+
+def _view_row(v, t, cat, cid, vals):
+    """把 recent 批次里的紧凑条目还原成旧接口期望的行字典。"""
+    price_cents, ref_cents = vals
+    entry = v.catalog.get(cid)
+    return {
+        "cluster_id": cid,
+        "crawl_time": t,
+        "category": cat,
+        "title": entry[0] if entry else "",
+        "price": f"{price_cents / 100:.2f}" if price_cents >= 0 else "",
+        "reference_price": f"{ref_cents / 100:.2f}" if ref_cents >= 0 else "",
+    }
+
+
+def _view_ingest_locked(v):
+    """把视图偏移之后的新行读进内存，供走势/告警和 7 天走势图使用。"""
+    try:
+        raw_size = os.path.getsize(HISTORY_PATH)
+    except OSError:
+        return
+    if raw_size <= v.offset:
+        return
+    try:
+        for fields, end in v.iter_records(v.offset):
+            row = v._norm(fields)
+            if row is not None:
+                v._touch_catalog(row)
+                v._touch_batch(row)
+                p = data_view.parse_cents(row["price"])
+                if p is not None:
+                    t = row["t"]
+                    if not _tail_seq or _tail_seq[-1] != t:
+                        _tail_seq.append(t)
+                    seq = len(_tail_seq) - 1
+                    slot = _tail_points.get(row["cid"])
+                    if slot is None:
+                        slot = _tail_points[row["cid"]] = [array.array("i"), array.array("i")]
+                    slot[0].append(p)
+                    slot[1].append(seq)
+            v.offset = end
+    except Exception as e:
+        print(f"[Warn] 增量读入视图失败: {e}", file=sys.stderr)
+
+
+def _view_run_refine():
+    """把磁盘视图追平到原始 CSV（子进程，失败不影响线上）。"""
+    script = os.path.join(BASE_DIR, "refine_daily.py")
+    if not os.path.exists(script):
+        return False
+    try:
+        r = subprocess.run([sys.executable, "-u", script, "--force"],
+                           cwd=BASE_DIR, capture_output=True, timeout=900)
+        if r.returncode != 0:
+            print(f"[Warn] 提炼作业返回 {r.returncode}: "
+                  f"{(r.stderr or b'')[-300:]!r}", file=sys.stderr)
+            return False
+        return True
+    except Exception as e:
+        print(f"[Warn] 提炼作业执行失败: {e}", file=sys.stderr)
+        return False
+
+
+def get_view():
+    """取内存视图；首次调用负责加载、必要时追平并回放尾部。"""
+    global _view
+    if not USE_HISTORY_VIEW:
+        return None
+    with _view_lock:
+        if _view is None:
+            if not os.path.exists(os.path.join(BASE_DIR, "view", "meta.json")):
+                return None
+            try:
+                v = data_view.load_view(BASE_DIR)
+                try:
+                    raw_size = os.path.getsize(HISTORY_PATH)
+                except OSError:
+                    raw_size = 0
+                if raw_size < v.offset:
+                    # 原始文件被截断（归档/修复），偏移作废，重新加载视图
+                    print("[Warn] 原始文件小于视图偏移，重新加载视图", file=sys.stderr)
+                    v = data_view.load_view(BASE_DIR)
+                gap = raw_size - v.offset
+                if gap > VIEW_REFRESH_GAP:
+                    if _view_run_refine():
+                        v = data_view.load_view(BASE_DIR)
+                _tail_points.clear()
+                _tail_seq.clear()
+                _view_rows_cache.clear()
+                _view = v
+                _view_ingest_locked(v)
+            except Exception as e:
+                print(f"[Warn] 加载提炼视图失败，回退整表解析: {e}", file=sys.stderr)
+                _view = None
+        else:
+            _view_ingest_locked(_view)
+        return _view
+
+
+def _view_tail_points(cid):
+    """单商品在视图偏移之后的逐次点 [(crawl_time, 价格分)]。"""
+    slot = _tail_points.get(cid)
+    if not slot:
+        return []
+    prices, seqs = slot
+    out = []
+    for p, s in zip(prices, seqs):
+        if 0 <= s < len(_tail_seq):
+            out.append((_tail_seq[s], p))
+    return out
+
+
+def refine_worker():
+    """每日提炼：看板启动后补跑一次，之后每 24 小时检查。"""
+    while True:
+        try:
+            v = get_view()
+            if v is not None and v.last_run:
+                try:
+                    last = time.mktime(time.strptime(v.last_run, "%Y-%m-%d %H:%M:%S"))
+                except Exception:
+                    last = 0
+                if time.time() - last >= REFINE_INTERVAL_SECONDS:
+                    print(f"[Refine] 距上次提炼已超过 24 小时，开始追平 …")
+                    if _view_run_refine():
+                        with _view_lock:
+                            global _view
+                            _tail_points.clear()
+                            _tail_seq.clear()
+                            _view_rows_cache.clear()
+                            _view = data_view.load_view(BASE_DIR)
+                            _view_ingest_locked(_view)
+                        print(f"[Refine] 完成，last_run={_view.last_run}")
+        except Exception as e:
+            print(f"[Warn] 每日提炼线程异常: {e}", file=sys.stderr)
+        time.sleep(3600)
 
 
 def _build_history_index(rows):
@@ -440,7 +623,22 @@ def load_history_rows():
 
 
 def load_history_index():
-    """返回 (全部行, {分类: {抓取时间: [行]}})。"""
+    """返回 (全部行, {分类: {抓取时间: [行]}})。
+
+    视图模式下不返回全部行（那是几百万行、几个 GB）；
+    走势与告警只用最近几批，其余批次按时间占位，保证批次计数正确。
+    """
+    v = get_view()
+    if v is not None:
+        by_cat = {}
+        for cat, times in (v.batch_times or {}).items():
+            by_cat[cat] = {t: [] for t in times}
+        for batch in v.recent:
+            cat, t = batch.get("cat"), batch.get("t")
+            if cat in by_cat and t in by_cat[cat]:
+                by_cat[cat][t] = _view_batch_rows(v, batch, cat, t)
+        return [], by_cat
+
     try:
         state = _load_history_state()
         return state["rows"] or [], state["by_cat_time"] or {}
@@ -596,6 +794,12 @@ def get_latest_data():
                 cat_times.setdefault(_t, []).extend(_rs)
     history_times = sorted(cat_times)
 
+    # 视图只保留最近 20 个批次时间，总批次要用计数器，否则统计会缩水
+    history_total = len(history_times)
+    _v = get_view()
+    if _v is not None:
+        history_total = int((_v.batch_total or {}).get(cur_cat) or history_total)
+
     # 价格解析与统计计算
     prices = []
     for p in products:
@@ -610,7 +814,7 @@ def get_latest_data():
         "avg_price": round(sum(prices) / len(prices), 2) if prices else 0,
         "min_price": min(prices) if prices else 0,
         "max_price": max(prices) if prices else 0,
-        "history_points_count": len(history_times),
+        "history_points_count": history_total,
         "last_crawl_time": history_times[-1] if history_times else meta.get("fetched_at", ""),
     }
 
@@ -795,13 +999,122 @@ def get_latest_data():
     }
 
 
-def get_product_history(cluster_id, days=None):
-    """提取单个商品的历史抓取价格点。
+def _ts_of(t):
+    try:
+        return int(time.mktime(time.strptime(t, "%Y-%m-%d %H:%M:%S")) * 1000)
+    except Exception:
+        return 0
 
-    days: 只返回最近 N 天的点；None/0 表示全部。
-    每个点额外带 ts（毫秒时间戳），前端用它画真实时间轴——
-    两次采集间隔多久，图上就隔多远，深夜关机/漏抓不再被伪装成连续。
+
+def get_product_history(cluster_id, days=None):
+    """提取单个商品的历史价格。
+
+    days <= 7：逐次点（与改造前完全一致），来自分片明细 + 内存里的尾部新增。
+    days >  7：按天聚合（min / avg / last / 样本数），来自每日汇总文件，
+               这正是「过去的价格只保留单日平均值和最低值」的落地形式。
     """
+    v = get_view()
+    if v is None:
+        return _get_product_history_legacy(cluster_id, days)
+
+    cutoff = ""
+    if days:
+        cutoff = time.strftime(
+            "%Y-%m-%d %H:%M:%S",
+            time.localtime(time.time() - days * 86400),
+        )
+    title = ""
+    entry = v.catalog.get(cluster_id)
+    if entry:
+        title = entry[0]
+
+    if days and days > 7:
+        return _daily_history(cluster_id, days, cutoff, title)
+
+    points = []
+    seen = set()
+    for r in data_view.load_product_rows(BASE_DIR, cluster_id):
+        t = r.get("crawl_time", "")
+        if cutoff and t < cutoff:
+            continue
+        if t in seen:
+            continue
+        seen.add(t)
+        price = r.get("price", "")
+        points.append({
+            "crawl_time": t,
+            "ts": _ts_of(t),
+            "price": price,
+            "price_num": parse_price(price),
+            "reference_price": r.get("reference_price", ""),
+        })
+    # 视图偏移之后新抓到的点（还没写进分片文件）
+    for t, cents in _view_tail_points(cluster_id):
+        if cutoff and t < cutoff:
+            continue
+        if t in seen:
+            continue
+        seen.add(t)
+        points.append({
+            "crawl_time": t,
+            "ts": _ts_of(t),
+            "price": f"{cents / 100:.2f}",
+            "price_num": cents / 100,
+            "reference_price": "",
+        })
+
+    points.sort(key=lambda x: x["crawl_time"])
+    return {
+        "cluster_id": cluster_id,
+        "title": title,
+        "mode": "raw",
+        "points": points,
+    }
+
+
+def _daily_history(cluster_id, days, cutoff, title):
+    """按天聚合的走势。今天的数据从内存尾部点实时算，其余读日汇总文件。"""
+    cutoff_date = cutoff[:10] if cutoff else ""
+    by_day = {}
+    for date, mn, avg, last, n in data_view.load_product_daily(BASE_DIR, cluster_id):
+        if cutoff_date and date < cutoff_date:
+            continue
+        by_day[date] = [mn, avg, last, n, avg * n]   # 末位是求和，便于与今天合并
+
+    today = time.strftime("%Y-%m-%d")
+    today_prices = [c for t, c in _view_tail_points(cluster_id) if t[:10] == today]
+    if today_prices:
+        base = by_day.get(today)
+        prices = ([base[0]] * base[3] if base else []) + today_prices
+        by_day[today] = [
+            min(prices),
+            int(round(sum(prices) / len(prices))),
+            today_prices[-1],
+            len(prices),
+            sum(prices),
+        ]
+
+    points = []
+    for date in sorted(by_day):
+        mn, avg, last, n, _sum = by_day[date]
+        points.append({
+            "date": date,
+            "ts": _ts_of(date + " 00:00:00"),
+            "min_num": mn / 100,
+            "avg_num": avg / 100,
+            "last_num": last / 100,
+            "samples": n,
+        })
+    return {
+        "cluster_id": cluster_id,
+        "title": title,
+        "mode": "daily",
+        "points": points,
+    }
+
+
+def _get_product_history_legacy(cluster_id, days=None):
+    """回退路径：整表扫描（视图不可用时）。"""
     if not os.path.exists(HISTORY_PATH):
         return {"cluster_id": cluster_id, "title": "", "points": []}
 
@@ -825,14 +1138,9 @@ def get_product_history(cluster_id, days=None):
             t = r.get("crawl_time", "")
             if cutoff and t < cutoff:
                 continue
-            ts = 0
-            try:
-                ts = int(time.mktime(time.strptime(t, "%Y-%m-%d %H:%M:%S")) * 1000)
-            except Exception:
-                pass
             points.append({
                 "crawl_time": t,
-                "ts": ts,
+                "ts": _ts_of(t),
                 "price": r.get("price", ""),
                 "price_num": parse_price(r.get("price")),
                 "reference_price": r.get("reference_price", ""),
@@ -844,6 +1152,7 @@ def get_product_history(cluster_id, days=None):
     return {
         "cluster_id": cluster_id,
         "title": title,
+        "mode": "raw",
         "points": points,
     }
 
@@ -1655,6 +1964,9 @@ def main():
 
     # IPv6 变化检测与动态域名更新（原先靠计划任务，实测那台机器上并不存在）
     threading.Thread(target=ddns_worker, daemon=True).start()
+
+    # 每日提炼视图：启动后补跑一次，之后每 24 小时检查
+    threading.Thread(target=refine_worker, daemon=True).start()
 
     # HTTPS 反代（当前停用）：曾用于把看板伪装成标准 HTTPS，绕开运营商对
     # 明文 HTTP 服务的 QoS。实测运营商是动态限速（快时 9MB/s、慢时 500KB/s

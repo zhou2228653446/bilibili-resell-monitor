@@ -67,3 +67,8 @@ collect_anomaly_state.json
 # 历史库归档分片与备份（体积大，不入库）
 history/
 categories_cache.json
+
+# 提炼视图（可由 refine_daily.py --rebuild 从原始 CSV 重建）
+view/
+view_old_*/
+orphan_by_product_*/

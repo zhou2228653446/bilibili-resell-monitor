@@ -1899,7 +1899,7 @@
       return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
     }
 
-    function renderHistoryChart(points) {
+    function renderHistoryChart(points, mode) {
       const ctx = document.getElementById('priceHistoryChart').getContext('2d');
       if (priceChart) priceChart.destroy();
 
@@ -1908,18 +1908,48 @@
         return;
       }
 
+      const isDaily = mode === 'daily';
+
       // 真实时间轴：x 用毫秒时间戳，两点间距与真实采集间隔一致。
       // 深夜关机、漏抓造成的断档会自然拉开，不再伪装成连续。
-      const dataValues = points.filter(p => p.ts).map(p => ({ x: p.ts, y: p.price_num }));
+      // 30 天视图按天聚合：只画「日最低价」和「日均价」两条线。
+      const dataValues = isDaily
+        ? points.filter(p => p.ts).map(p => ({
+            x: p.ts, y: p.min_num, avg: p.avg_num,
+            last: p.last_num, samples: p.samples, date: p.date
+          }))
+        : points.filter(p => p.ts).map(p => ({ x: p.ts, y: p.price_num }));
 
       const isDark = document.documentElement.classList.contains('dark');
       const gridColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
       const textColor = isDark ? '#94a3b8' : '#64748b';
 
-      priceChart = new Chart(ctx, {
-        type: 'line',
-        data: {
-          datasets: [{
+      const datasets = isDaily
+        ? [{
+            label: '日最低价',
+            data: dataValues,
+            borderColor: '#FB7299',
+            backgroundColor: 'rgba(251, 114, 153, 0.10)',
+            borderWidth: 2,
+            fill: '+1',
+            tension: 0.2,
+            pointBackgroundColor: '#FB7299',
+            pointRadius: Math.min(3, Math.max(2, 200 / dataValues.length)),
+            pointHoverRadius: 5,
+          }, {
+            label: '日均价',
+            data: dataValues.map(v => ({ x: v.x, y: v.avg })),
+            borderColor: '#7F77DD',
+            backgroundColor: 'rgba(127, 119, 221, 0.10)',
+            borderWidth: 1.5,
+            borderDash: [4, 3],
+            fill: false,
+            tension: 0.2,
+            pointBackgroundColor: '#7F77DD',
+            pointRadius: Math.min(2.5, Math.max(1.5, 160 / dataValues.length)),
+            pointHoverRadius: 4,
+          }]
+        : [{
             label: '在售最低价 (元)',
             data: dataValues,
             borderColor: '#FB7299',
@@ -1930,17 +1960,35 @@
             pointBackgroundColor: '#FB7299',
             pointRadius: Math.min(3, Math.max(1.5, 300 / dataValues.length)),
             pointHoverRadius: 5,
-          }]
-        },
+          }];
+
+      priceChart = new Chart(ctx, {
+        type: 'line',
+        data: { datasets },
         options: {
           responsive: true,
           maintainAspectRatio: false,
           plugins: {
-            legend: { display: false },
+            legend: isDaily
+              ? { display: true, position: 'top', labels: { boxWidth: 12, font: { size: 10 }, color: textColor } }
+              : { display: false },
             tooltip: {
               callbacks: {
-                title: (items) => fmtTs(items[0].parsed.x),
-                label: (ctx) => ` 在售价: ¥${Number(ctx.parsed.y).toFixed(2)}`
+                title: (items) => {
+                  const raw = items[0].raw || {};
+                  return isDaily ? (raw.date || fmtTs(items[0].parsed.x)) : fmtTs(items[0].parsed.x);
+                },
+                label: (c) => {
+                  if (!isDaily) return ` 在售价: ¥${Number(c.parsed.y).toFixed(2)}`;
+                  const r = c.raw || {};
+                  const fmt = (v) => (v === undefined || v === null ? '--' : Number(v).toFixed(2));
+                  return [
+                    ` 最低 ¥${fmt(r.y)}`,
+                    ` 均价 ¥${fmt(r.avg)}`,
+                    ` 当日末次 ¥${fmt(r.last)}`,
+                    ` 样本 ${r.samples} 次`
+                  ];
+                }
               }
             }
           },
@@ -1951,9 +1999,9 @@
               ticks: {
                 color: textColor,
                 font: { size: 10 },
-                maxTicksLimit: 8,
+                maxTicksLimit: isDaily ? 6 : 8,
                 autoSkip: true,
-                callback: (v) => fmtTs(v)
+                callback: (v) => isDaily ? fmtTs(v).slice(0, 5) : fmtTs(v)
               }
             },
             y: {
@@ -1976,9 +2024,12 @@
         .then(r => r.json())
         .then(data => {
           const points = (data && data.points) || [];
+          const mode = (data && data.mode) || 'raw';
           currentHistoryPoints = points;
-          els.historyPointsCount.textContent = `共 ${points.length} 个采集节点`;
-          renderHistoryChart(points);
+          els.historyPointsCount.textContent = mode === 'daily'
+            ? `共 ${points.length} 天（日均价 / 日最低价）`
+            : `共 ${points.length} 个采集节点`;
+          renderHistoryChart(points, mode);
         })
         .catch(err => {
           console.error('加载历史走势失败:', err);
