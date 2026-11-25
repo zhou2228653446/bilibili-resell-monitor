@@ -795,24 +795,48 @@ def get_latest_data():
     }
 
 
-def get_product_history(cluster_id):
-    """根据 cluster_id 提取单个商品的所有历史抓取价格点。"""
+def get_product_history(cluster_id, days=None):
+    """提取单个商品的历史抓取价格点。
+
+    days: 只返回最近 N 天的点；None/0 表示全部。
+    每个点额外带 ts（毫秒时间戳），前端用它画真实时间轴——
+    两次采集间隔多久，图上就隔多远，深夜关机/漏抓不再被伪装成连续。
+    """
     if not os.path.exists(HISTORY_PATH):
         return {"cluster_id": cluster_id, "title": "", "points": []}
+
+    cutoff = ""
+    if days:
+        try:
+            cutoff = time.strftime(
+                "%Y-%m-%d %H:%M:%S",
+                time.localtime(time.time() - days * 86400),
+            )
+        except Exception:
+            cutoff = ""
 
     points = []
     title = ""
     try:
         for r in load_history_rows():
-            if r.get("cluster_id") == cluster_id:
-                title = r.get("title", title)
-                p_num = parse_price(r.get("price"))
-                points.append({
-                    "crawl_time": r.get("crawl_time", ""),
-                    "price": r.get("price", ""),
-                    "price_num": p_num,
-                    "reference_price": r.get("reference_price", ""),
-                })
+            if r.get("cluster_id") != cluster_id:
+                continue
+            title = r.get("title", title)
+            t = r.get("crawl_time", "")
+            if cutoff and t < cutoff:
+                continue
+            ts = 0
+            try:
+                ts = int(time.mktime(time.strptime(t, "%Y-%m-%d %H:%M:%S")) * 1000)
+            except Exception:
+                pass
+            points.append({
+                "crawl_time": t,
+                "ts": ts,
+                "price": r.get("price", ""),
+                "price_num": parse_price(r.get("price")),
+                "reference_price": r.get("reference_price", ""),
+            })
     except Exception as e:
         print(f"[Warn] 获取商品历史失败: {e}", file=sys.stderr)
 
@@ -1048,7 +1072,11 @@ class DashboardHTTPHandler(http.server.SimpleHTTPRequestHandler):
         elif path == "/api/product/history":
             qs = urllib.parse.parse_qs(parsed.query)
             cluster_id = qs.get("id", [""])[0]
-            self.handle_api_product_history(cluster_id)
+            try:
+                days = int(qs.get("days", ["7"])[0])
+            except Exception:
+                days = 7
+            self.handle_api_product_history(cluster_id, days)
         elif path == "/api/product/deals":
             qs = urllib.parse.parse_qs(parsed.query)
             cluster_id = qs.get("id", [""])[0]
@@ -1179,12 +1207,12 @@ class DashboardHTTPHandler(http.server.SimpleHTTPRequestHandler):
         except Exception as e:
             self.send_json(500, {"error": str(e)})
 
-    def handle_api_product_history(self, cluster_id):
+    def handle_api_product_history(self, cluster_id, days=7):
         if not cluster_id:
             self.send_json(400, {"error": "Missing id parameter"})
             return
         try:
-            data = get_product_history(cluster_id)
+            data = get_product_history(cluster_id, days)
             self.send_json(200, data)
         except Exception as e:
             self.send_json(500, {"error": str(e)})

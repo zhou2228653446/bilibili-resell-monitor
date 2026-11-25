@@ -599,7 +599,13 @@
               <i data-lucide="line-chart" class="w-3.5 h-3.5 text-pink-500"></i>
               <span>本地抓取价格波动时间轴</span>
             </h4>
-            <span class="text-[11px] text-slate-400" id="historyPointsCount">共 -- 个采集节点</span>
+            <div class="flex items-center space-x-2">
+              <span class="text-[11px] text-slate-400" id="historyPointsCount">共 -- 个采集节点</span>
+              <div id="historyRangeToggle" class="flex rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 text-[10px] font-bold">
+                <button data-days="7" class="px-2 py-1 bg-pink-500 text-white">7 天</button>
+                <button data-days="30" class="px-2 py-1 bg-white dark:bg-slate-800 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700">30 天</button>
+              </div>
+            </div>
           </div>
           <div class="h-56 relative w-full">
             <canvas id="priceHistoryChart"></canvas>
@@ -1746,6 +1752,8 @@
     let officialDealsChart = null;
     let currentDealPoints = [];
     let currentHistoryPoints = [];
+    let currentHistoryClusterId = null;
+    let currentHistoryDays = 7;
 
     // Tab 切换控制
     function switchModalTab(tabName) {
@@ -1803,6 +1811,7 @@
 
       // 重置 Tab 到第一个
       switchModalTab('LocalChart');
+      syncHistoryRangeButtons();
       currentDealPoints = [];
       currentHistoryPoints = [];
 
@@ -1818,24 +1827,16 @@
       els.historyModal.classList.add('flex');
       safeCreateIcons();
 
-      // 并行请求：本地历史 + B站官方市集成交数据
+      // 本地采集历史：独立加载，支持 7 / 30 天切换
+      currentHistoryClusterId = clusterId;
+      loadHistoryPoints();
+
+      // B站官方市集成交数据
       try {
-        const [histRes, dealsRes] = await Promise.allSettled([
-          fetch(`/api/product/history?id=${encodeURIComponent(clusterId)}`).then(r => r.json()),
-          fetch(`/api/product/deals?id=${encodeURIComponent(clusterId)}`).then(r => r.json()),
-        ]);
+        const dealsResp = await fetch(`/api/product/deals?id=${encodeURIComponent(clusterId)}`).then(r => r.json());
 
-        // 1. 本地采集历史
-        if (histRes.status === 'fulfilled' && histRes.value) {
-          const points = histRes.value.points || [];
-          currentHistoryPoints = points;
-          els.historyPointsCount.textContent = `共 ${points.length} 个本地采集时间节点`;
-          renderHistoryChart(points);
-        }
-
-        // 2. 官方市集成交数据
-        if (dealsRes.status === 'fulfilled' && dealsRes.value && !dealsRes.value.error) {
-          const dealData = dealsRes.value;
+        if (dealsResp && !dealsResp.error) {
+          const dealData = dealsResp;
           const chartPoints = dealData.chart_points || [];
           const deals = dealData.deals || [];
           const attrs = dealData.attributes || [];
@@ -1892,17 +1893,24 @@
       }
     };
 
+    function fmtTs(ms) {
+      const d = new Date(Number(ms));
+      const p = (n) => String(n).padStart(2, '0');
+      return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    }
+
     function renderHistoryChart(points) {
       const ctx = document.getElementById('priceHistoryChart').getContext('2d');
       if (priceChart) priceChart.destroy();
 
-      if (!points || points.length === 0) return;
+      if (!points || points.length === 0) {
+        els.historyPointsCount.textContent = '该时间段内没有采集记录';
+        return;
+      }
 
-      const labels = points.map(p => {
-        const t = p.crawl_time || '';
-        return t.length > 10 ? t.substring(5, 16) : t;
-      });
-      const dataValues = points.map(p => p.price_num);
+      // 真实时间轴：x 用毫秒时间戳，两点间距与真实采集间隔一致。
+      // 深夜关机、漏抓造成的断档会自然拉开，不再伪装成连续。
+      const dataValues = points.filter(p => p.ts).map(p => ({ x: p.ts, y: p.price_num }));
 
       const isDark = document.documentElement.classList.contains('dark');
       const gridColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
@@ -1911,18 +1919,17 @@
       priceChart = new Chart(ctx, {
         type: 'line',
         data: {
-          labels: labels,
           datasets: [{
             label: '在售最低价 (元)',
             data: dataValues,
             borderColor: '#FB7299',
             backgroundColor: 'rgba(251, 114, 153, 0.12)',
-            borderWidth: 3,
+            borderWidth: 2,
             fill: true,
-            tension: 0.35,
+            tension: 0.25,
             pointBackgroundColor: '#FB7299',
-            pointRadius: 4,
-            pointHoverRadius: 6,
+            pointRadius: Math.min(3, Math.max(1.5, 300 / dataValues.length)),
+            pointHoverRadius: 5,
           }]
         },
         options: {
@@ -1932,14 +1939,22 @@
             legend: { display: false },
             tooltip: {
               callbacks: {
-                label: (ctx) => ` 在售价: ¥${ctx.parsed.y.toFixed(2)}`
+                title: (items) => fmtTs(items[0].parsed.x),
+                label: (ctx) => ` 在售价: ¥${Number(ctx.parsed.y).toFixed(2)}`
               }
             }
           },
           scales: {
             x: {
+              type: 'linear',
               grid: { color: gridColor },
-              ticks: { color: textColor, font: { size: 10 } }
+              ticks: {
+                color: textColor,
+                font: { size: 10 },
+                maxTicksLimit: 8,
+                autoSkip: true,
+                callback: (v) => fmtTs(v)
+              }
             },
             y: {
               grid: { color: gridColor },
@@ -1953,6 +1968,42 @@
         }
       });
     }
+
+    function loadHistoryPoints() {
+      if (!currentHistoryClusterId) return;
+      els.historyPointsCount.textContent = '加载中...';
+      fetch(`/api/product/history?id=${encodeURIComponent(currentHistoryClusterId)}&days=${currentHistoryDays}`)
+        .then(r => r.json())
+        .then(data => {
+          const points = (data && data.points) || [];
+          currentHistoryPoints = points;
+          els.historyPointsCount.textContent = `共 ${points.length} 个采集节点`;
+          renderHistoryChart(points);
+        })
+        .catch(err => {
+          console.error('加载历史走势失败:', err);
+          els.historyPointsCount.textContent = '加载失败';
+        });
+    }
+
+    function syncHistoryRangeButtons() {
+      document.querySelectorAll('#historyRangeToggle button').forEach(b => {
+        const on = parseInt(b.dataset.days) === currentHistoryDays;
+        b.className = on
+          ? 'px-2 py-1 bg-pink-500 text-white'
+          : 'px-2 py-1 bg-white dark:bg-slate-800 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700';
+      });
+    }
+
+    document.querySelectorAll('#historyRangeToggle button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const days = parseInt(btn.dataset.days);
+        if (days === currentHistoryDays) return;
+        currentHistoryDays = days;
+        syncHistoryRangeButtons();
+        loadHistoryPoints();
+      });
+    });
 
     function renderOfficialDealsChart(points) {
       const canvas = document.getElementById('officialDealsChart');
