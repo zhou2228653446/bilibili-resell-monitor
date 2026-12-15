@@ -17,6 +17,9 @@ fullscreen = 0
 android.permissions = INTERNET,ACCESS_NETWORK_STATE,POST_NOTIFICATIONS,WAKE_LOCK,FOREGROUND_SERVICE
 android.api = 34
 android.minapi = 24
+# 固定 build-tools：buildozer:latest 在 2026-12 后自动选到 38.0.0-rc1，
+# 但包名里的连字符被解析成 38.0.0rc1，sdkmanager 查不到导致 Aidl 缺失、构建失败
+android.build_tools = 34.0.0
 # p4a v2024.01.21 的 recommendations.py 限定 MIN/MAX_NDK_VERSION = 25，
 # NDK 26b 会在 create 阶段被 check_ndk_version 拒绝
 android.ndk = 25b

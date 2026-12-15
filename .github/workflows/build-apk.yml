@@ -19,6 +19,7 @@ jobs:
       # 重跑只需在命令前加 -v 调日志级别）。
       - name: Build APK (official kivy/buildozer image)
         run: |
+          set -o pipefail
           docker run --rm \
             -v "$GITHUB_WORKSPACE/android_app":/home/user/hostcwd \
             ghcr.io/kivy/buildozer:latest \
