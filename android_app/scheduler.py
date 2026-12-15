@@ -17,9 +17,16 @@ from android_compat import get_out_path
 import bili_resell
 import notification_helper
 
-CONFIG_PATH = get_out_path("schedule_config.json")
-PUSHED_PATH = get_out_path("pushed_alerts.json")
-JSON_PATH = get_out_path("3c_products.json")
+def _config_path():
+    return get_out_path("schedule_config.json")
+
+
+def _pushed_path():
+    return get_out_path("pushed_alerts.json")
+
+
+def _json_path():
+    return get_out_path("3c_products.json")
 
 
 def _parse_num(s):
@@ -56,8 +63,9 @@ class AutoCrawlScheduler:
 
     def load_config(self):
         try:
-            if os.path.exists(CONFIG_PATH):
-                with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            path = _config_path()
+            if os.path.exists(path):
+                with open(path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     self.config.update(data)
         except Exception as e:
@@ -65,10 +73,14 @@ class AutoCrawlScheduler:
 
     def save_config(self):
         try:
-            with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            with open(_config_path(), "w", encoding="utf-8") as f:
                 json.dump(self.config, f, ensure_ascii=False, indent=2)
         except Exception as e:
             print(f"[Scheduler] 保存配置失败: {e}")
+
+    def stop(self):
+        """停止后台调度线程（退出登录 / 切换账号时调用）。"""
+        self._stop_event.set()
 
     def set_enabled(self, enabled):
         with self.lock:
@@ -109,8 +121,7 @@ class AutoCrawlScheduler:
             return "即将执行巡检…"
 
     def _worker_loop(self):
-        while not self._stop_event.is_set():
-            time.sleep(3)
+        while not self._stop_event.wait(3):
             with self.lock:
                 enabled = self.config.get("enabled", False)
                 next_ts = self.config.get("next_run_ts", 0)
@@ -139,6 +150,9 @@ class AutoCrawlScheduler:
             cat = self.config.get("category", "10115")
             sort = self.config.get("sort", "hot")
             pages = self.config.get("pages", 15)
+            out_json = _json_path()
+            out_csv = get_out_path("3c_products.csv")
+            out_history = get_out_path("3c_products_history.csv")
 
         msg = f"[定时巡检触发] 品类={cat}, 排序={sort}, 深度={pages}页..."
         print(msg)
@@ -151,7 +165,9 @@ class AutoCrawlScheduler:
                     category=cat,
                     sort=sort,
                     pages=pages,
-                    output_json=JSON_PATH,
+                    output_json=out_json,
+                    output_csv=out_csv,
+                    history_csv=out_history,
                     log_callback=self.on_log_cb,
                 )
                 self._check_and_notify_deals(res)
@@ -176,9 +192,10 @@ class AutoCrawlScheduler:
 
         # 加载已推送缓存 (cid -> price)
         pushed = {}
-        if os.path.exists(PUSHED_PATH):
+        pushed_path = _pushed_path()
+        if os.path.exists(pushed_path):
             try:
-                with open(PUSHED_PATH, "r", encoding="utf-8") as f:
+                with open(pushed_path, "r", encoding="utf-8") as f:
                     pushed = json.load(f)
             except Exception:
                 pushed = {}
@@ -205,7 +222,7 @@ class AutoCrawlScheduler:
 
         # 保存更新后的已推送记录
         try:
-            with open(PUSHED_PATH, "w", encoding="utf-8") as f:
+            with open(pushed_path, "w", encoding="utf-8") as f:
                 json.dump(pushed, f, ensure_ascii=False, indent=2)
         except Exception:
             pass

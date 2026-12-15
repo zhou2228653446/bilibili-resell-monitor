@@ -72,3 +72,8 @@ categories_cache.json
 view/
 view_old_*/
 orphan_by_product_*/
+
+# 手机端本机账号数据（桌面调试时生成，不入库）
+android_app/users/
+android_app/users.json
+android_app/session.json

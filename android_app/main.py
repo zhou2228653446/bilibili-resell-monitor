@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-B站会员购转售监控 - Android 端 (v1.7.0 赛博流光·极客动效版)
+B站会员购转售监控 - Android 端 (v1.8.0 本机多账号版)
 特性:
+0. 本机多账号登录体系：注册/登录/退出登录、PBKDF2 密码哈希、按账号隔离全部数据
 1. 赛博极客·流光深色玻璃美学 (Cyberpunk Frosted Glass & Neon Accents)
 2. 全套物理触感微缩回弹微动效 (Scale Bounce on Cards & Buttons)
 3. 阶梯多米诺瀑布流进场动效 (Staggered Cascade List Entry)
@@ -63,21 +64,30 @@ if os.path.exists(_FONT_PATH):
     LabelBase.register(name="CJK", fn_regular=_FONT_PATH,
                        fn_bold=_FONT_PATH, fn_italic=_FONT_PATH)
 
-from android_compat import IS_ANDROID, get_out_path
+from android_compat import IS_ANDROID, get_out_path, get_current_user
 import bili_resell
 import notification_helper
+import user_auth
 from scheduler import AutoCrawlScheduler
 
-JSON_PATH = get_out_path("3c_products.json")
-DEALS_CACHE_PATH = get_out_path("deals_cache.json")
+
+def json_path():
+    return get_out_path("3c_products.json")
+
+
+def deals_cache_path():
+    return get_out_path("deals_cache.json")
+
+
+def theme_config_path():
+    return get_out_path("theme_config.json")
+
 
 # =====================================================================
 # 双风格视觉主题系统 (Dual-Theme Aesthetic System)
 # 方案 A: 赛博极客·流光深色 (Cyberpunk Neon Dark)
 # 方案 B: 纯净通透·二次元微光 (Luminous Pure Ivory)
 # =====================================================================
-
-THEME_CONFIG_PATH = get_out_path("theme_config.json")
 
 THEMES = {
     "cyber": {
@@ -222,8 +232,9 @@ def set_theme(theme_name):
 
 def load_theme_setting():
     try:
-        if os.path.exists(THEME_CONFIG_PATH):
-            with open(THEME_CONFIG_PATH, "r", encoding="utf-8") as f:
+        path = theme_config_path()
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 theme = data.get("theme", "cyber")
                 if theme in THEMES:
@@ -234,7 +245,7 @@ def load_theme_setting():
 
 def save_theme_setting(theme_name):
     try:
-        with open(THEME_CONFIG_PATH, "w", encoding="utf-8") as f:
+        with open(theme_config_path(), "w", encoding="utf-8") as f:
             json.dump({"theme": theme_name}, f, ensure_ascii=False, indent=2)
     except Exception as e:
         print(f"[Warn] 保存主题配置失败: {e}", file=sys.stderr)
@@ -1314,15 +1325,200 @@ class ResellMonitorMobile(App):
     title = "B站转售监控"
 
     def build(self):
-        self.active_theme = load_theme_setting()
-        pink_hex = "ff6699" if self.active_theme == "cyber" else "fb7299"
-
         icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.png")
         if os.path.exists(icon_path):
             self.icon = icon_path
 
         self.main_container = FloatLayout()
+        self.splash_overlay = None
+        self.scheduler = None
 
+        # 启动时恢复已登录会话；没有则进入本机账号登录/注册页
+        restored = user_auth.restore_session()
+        if restored:
+            self._enter_app(show_splash=True)
+        else:
+            set_theme(load_theme_setting())
+            self._show_auth_screen("login")
+        return self.main_container
+
+    # =====================================================================
+    # 本机账号登录 / 注册界面
+    # =====================================================================
+    def _show_auth_screen(self, mode="login"):
+        """构建登录 / 注册界面（未登录时的入口页）。"""
+        self.auth_mode = mode
+        self.active_theme = load_theme_setting()
+        set_theme(self.active_theme)
+        if hasattr(self, "scheduler") and self.scheduler:
+            try:
+                self.scheduler.stop()
+            except Exception:
+                pass
+            self.scheduler = None
+        self.main_container.clear_widgets()
+
+        pink_hex = "ff6699" if self.active_theme == "cyber" else "fb7299"
+
+        # 全屏底色
+        bg = BoxLayout(orientation="vertical", size_hint=(1, 1))
+        with bg.canvas.before:
+            _bg_color = Color(*CLR_BG)
+            _bg_rect = RoundedRectangle(pos=bg.pos, size=bg.size, radius=[0])
+
+        def _sync_bg(inst, _val):
+            _bg_rect.pos = inst.pos
+            _bg_rect.size = inst.size
+
+        bg.bind(pos=_sync_bg, size=_sync_bg)
+
+        scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False, do_scroll_y=True,
+                            scroll_distance=dp(5))
+        box = BoxLayout(orientation="vertical", size_hint=(1, None),
+                        padding=(dp(22), dp(64), dp(22), dp(24)), spacing=dp(10))
+        box.bind(minimum_height=box.setter("height"))
+
+        brand = Label(
+            text=f"[color={pink_hex}][b]BILIBILI[/b][/color] · 捡漏监控",
+            markup=True, font_size=sp(21), bold=True, color=CLR_TEXT_MAIN,
+            size_hint=(1, None), height=dp(34), halign="center", valign="middle"
+        )
+        box.add_widget(brand)
+
+        subtitle = Label(
+            text="本机账号体系 · 每个账号独立保存自己的监控数据",
+            font_size=sp(11), color=CLR_TEXT_MUTED,
+            size_hint=(1, None), height=dp(20), halign="center", valign="middle"
+        )
+        box.add_widget(subtitle)
+
+        is_register = (mode == "register")
+        card_h = dp(402) if is_register else dp(346)
+        card = RoundedBox(orientation="vertical", padding=dp(16), spacing=dp(10),
+                          size_hint=(1, None), height=card_h,
+                          bg_color=CLR_CARD, border_color=CLR_BORDER, radius=dp(16))
+        card.add_widget(Label(
+            text="注册新账号" if is_register else "账号登录",
+            font_size=sp(15), bold=True, color=CLR_TEXT_MAIN,
+            size_hint=(1, None), height=dp(24), halign="left", valign="middle"
+        ))
+
+        def _make_input(hint, password=False):
+            wrap = RoundedBox(orientation="horizontal", size_hint=(1, None), height=dp(42),
+                              padding=(dp(12), dp(4)), bg_color=CLR_BG,
+                              border_color=CLR_BORDER, radius=dp(10))
+            ti = TextInput(
+                hint_text=hint, password=password, multiline=False,
+                font_size=sp(13), background_normal="", background_active="",
+                background_color=(0, 0, 0, 0), foreground_color=CLR_TEXT_MAIN,
+                cursor_color=CLR_PRIMARY, size_hint=(1, 1),
+                padding=(dp(4), dp(10), dp(4), dp(4)),
+                write_tab=False,
+            )
+            wrap.add_widget(ti)
+            return wrap, ti
+
+        u_wrap, self.auth_user_input = _make_input("用户名（2-20 位字母/数字/中文）")
+        p_wrap, self.auth_pwd_input = _make_input("密码（至少 4 位）", password=True)
+        card.add_widget(u_wrap)
+        card.add_widget(p_wrap)
+
+        self.auth_pwd2_input = None
+        if is_register:
+            p2_wrap, self.auth_pwd2_input = _make_input("确认密码", password=True)
+            card.add_widget(p2_wrap)
+            self.auth_pwd2_input.bind(on_text_validate=self._do_auth_submit)
+        else:
+            self.auth_pwd_input.bind(on_text_validate=self._do_auth_submit)
+
+        self.auth_msg_lbl = Label(
+            text="", font_size=sp(11), color=CLR_AMBER_TXT,
+            size_hint=(1, None), height=dp(20), halign="left", valign="middle"
+        )
+        self.auth_msg_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+        card.add_widget(self.auth_msg_lbl)
+
+        self.auth_submit_btn = ModernButton(
+            text="注册并进入" if is_register else "登 录",
+            font_size=sp(13.5), bold=True,
+            size_hint=(1, None), height=dp(42),
+            bg_color=CLR_PRIMARY, text_color=(1, 1, 1, 1), radius=dp(10)
+        )
+        self.auth_submit_btn.bind(on_press=lambda _b: self._do_auth_submit())
+        card.add_widget(self.auth_submit_btn)
+
+        switch_text = "已有账号？返回登录" if is_register else "还没有账号？立即注册"
+        switch_btn = ModernButton(
+            text=switch_text, font_size=sp(12),
+            size_hint=(1, None), height=dp(38),
+            bg_color=CLR_CHIP_BG, text_color=CLR_TEXT_SUB, radius=dp(10)
+        )
+        switch_btn.bind(on_press=lambda _b: self._show_auth_screen("login" if is_register else "register"))
+        card.add_widget(switch_btn)
+        box.add_widget(card)
+
+        hint = Label(
+            text="账号与数据仅保存在本机；登录后可在「系统设置」中修改密码或退出登录。",
+            font_size=sp(10.5), color=CLR_TEXT_MUTED,
+            size_hint=(1, None), height=dp(32), halign="center", valign="middle"
+        )
+        box.add_widget(hint)
+
+        scroll.add_widget(box)
+        bg.add_widget(scroll)
+        self.main_container.add_widget(bg)
+
+    def _do_auth_submit(self, *_args):
+        if getattr(self, "auth_submitting", False):
+            return
+        username = self.auth_user_input.text.strip() if hasattr(self, "auth_user_input") else ""
+        pwd = self.auth_pwd_input.text if hasattr(self, "auth_pwd_input") else ""
+        mode = getattr(self, "auth_mode", "login")
+
+        if mode == "register":
+            pwd2 = self.auth_pwd2_input.text if getattr(self, "auth_pwd2_input", None) else ""
+            if pwd != pwd2:
+                self.auth_msg_lbl.text = "两次输入的密码不一致"
+                return
+            ok, result = user_auth.register(username, pwd)
+        else:
+            ok, result = user_auth.login(username, pwd)
+
+        if not ok:
+            self.auth_msg_lbl.text = result
+            return
+
+        # 登录/注册成功：进入主界面
+        self.auth_submitting = True
+        self.auth_msg_lbl.color = CLR_MINT_TXT
+        self.auth_msg_lbl.text = "验证成功，正在进入…"
+        Clock.schedule_once(lambda _dt: self._finish_auth_enter(), 0.05)
+
+    def _finish_auth_enter(self):
+        self.auth_submitting = False
+        self.main_container.clear_widgets()
+        self._enter_app(show_splash=False)
+
+    def _logout(self):
+        """退出当前账号并回到登录页。"""
+        if hasattr(self, "scheduler") and self.scheduler:
+            try:
+                self.scheduler.stop()
+            except Exception:
+                pass
+            self.scheduler = None
+        user_auth.logout()
+        self.all_products = []
+        self.filtered_products = []
+        Clock.schedule_once(lambda _dt: self._show_auth_screen("login"), 0)
+
+    def _enter_app(self, show_splash=False):
+        """登录后构建主界面（原 build 主体）。"""
+        self.active_theme = load_theme_setting()
+        set_theme(self.active_theme)
+        pink_hex = "ff6699" if self.active_theme == "cyber" else "fb7299"
+
+        self.main_container.clear_widgets()
         self.root_box = BoxLayout(orientation="vertical", size_hint=(1, 1))
 
         # 顶部全局导航栏 (流光微拟态玻璃 + 霓虹发光胶囊徽标)
@@ -1371,28 +1567,29 @@ class ResellMonitorMobile(App):
         self.crawl_sort = "hot"           # 默认 综合推荐
         self.crawl_pages = 15             # 默认 常规 15页
 
-        # 初始化后台定时巡检器
+        # 初始化后台定时巡检器（绑定当前账号数据目录）
         self.scheduler = AutoCrawlScheduler(
             on_crawl_complete_cb=self._on_sched_crawl_complete,
             on_log_cb=self._append_crawl_log
         )
 
-        # 开屏画面平滑转场（无缝承接 Android 原生 presplash，在首帧列表数据渲染完成后柔和淡出）
-        splash_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presplash.png")
-        if os.path.exists(splash_path):
-            self.splash_overlay = SplashOverlay(size_hint=(1, 1))
-            with self.splash_overlay.canvas.before:
-                Color(0.906, 0.902, 0.894, 1)  # #E7E6E4 统一开屏底色
-                self.splash_bg = RoundedRectangle(size=Window.size, pos=self.splash_overlay.pos, radius=[0])
-            self.splash_overlay.bind(size=self._update_splash_rect, pos=self._update_splash_rect)
-            self.splash_img = Image(source=splash_path, fit_mode="contain", size_hint=(1, 1))
-            self.splash_overlay.add_widget(self.splash_img)
-            self.main_container.add_widget(self.splash_overlay)
-            Clock.schedule_once(self._dismiss_splash, 0.75)
+        # 开屏画面平滑转场（首启自动登录时播放）
+        self.splash_overlay = None
+        if show_splash:
+            splash_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presplash.png")
+            if os.path.exists(splash_path):
+                self.splash_overlay = SplashOverlay(size_hint=(1, 1))
+                with self.splash_overlay.canvas.before:
+                    Color(0.906, 0.902, 0.894, 1)  # #E7E6E4 统一开屏底色
+                    self.splash_bg = RoundedRectangle(size=Window.size, pos=self.splash_overlay.pos, radius=[0])
+                self.splash_overlay.bind(size=self._update_splash_rect, pos=self._update_splash_rect)
+                self.splash_img = Image(source=splash_path, fit_mode="contain", size_hint=(1, 1))
+                self.splash_overlay.add_widget(self.splash_img)
+                self.main_container.add_widget(self.splash_overlay)
+                Clock.schedule_once(self._dismiss_splash, 0.75)
 
-        # 启动时加载列表
-        Clock.schedule_once(lambda _dt: self.show_list(), 0.1)
-        return self.main_container
+        # 加载列表
+        Clock.schedule_once(lambda _dt: self.show_list(), 0.1 if show_splash else 0.05)
 
     def _update_splash_rect(self, inst, _val):
         if hasattr(self, 'splash_bg') and self.splash_bg:
@@ -1426,6 +1623,10 @@ class ResellMonitorMobile(App):
 
     def on_resume(self):
         """应用从后台重新切回前台时，自动无感同步最新大盘与巡检状态。"""
+        if not get_current_user():
+            return
+        if not hasattr(self, "all_products"):
+            return
         self.load_data()
         if self.current_tab == "list":
             self.apply_filters()
@@ -1512,17 +1713,19 @@ class ResellMonitorMobile(App):
         """读取本地商品快照与成交价缓存。"""
         self.all_products = []
         try:
-            if os.path.exists(JSON_PATH):
-                with open(JSON_PATH, "r", encoding="utf-8") as f:
+            _jp = json_path()
+            if os.path.exists(_jp):
+                with open(_jp, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 self.all_products = data.get("products", data) if isinstance(data, dict) else data
         except Exception as e:
             print(f"[Warn] 读取商品库失败: {e}", file=sys.stderr)
 
         deals_cache = {}
-        if os.path.exists(DEALS_CACHE_PATH):
+        _dp = deals_cache_path()
+        if os.path.exists(_dp):
             try:
-                with open(DEALS_CACHE_PATH, "r", encoding="utf-8") as f:
+                with open(_dp, "r", encoding="utf-8") as f:
                     deals_cache = json.load(f)
             except Exception:
                 deals_cache = {}
@@ -2122,13 +2325,19 @@ class ResellMonitorMobile(App):
         def log_cb(msg):
             Clock.schedule_once(lambda dt: self._append_crawl_log(msg), 0)
 
+        out_json = json_path()
+        out_csv = get_out_path("3c_products.csv")
+        out_history = get_out_path("3c_products_history.csv")
+
         def worker():
             try:
                 res = bili_resell.crawl_and_export(
                     category=self.crawl_category,
                     sort=self.crawl_sort,
                     pages=self.crawl_pages,
-                    output_json=JSON_PATH,
+                    output_json=out_json,
+                    output_csv=out_csv,
+                    history_csv=out_history,
                     log_callback=log_cb
                 )
                 err = res.get("error") if isinstance(res, dict) else None
@@ -2170,7 +2379,80 @@ class ResellMonitorMobile(App):
         set_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(12))
         set_box.bind(minimum_height=set_box.setter("height"))
 
-        # 1. 界面视觉风格选择卡片 (双风格热切换)
+        # 1. 账号与安全卡片 (本机多账号体系)
+        acc_card = RoundedBox(orientation="vertical", padding=dp(14), spacing=dp(8),
+                              size_hint=(1, None), height=dp(232),
+                              bg_color=CLR_CARD, border_color=CLR_BORDER, radius=dp(12))
+
+        acc_title = Label(text="账号与安全", font_size=sp(14), bold=True,
+                          color=CLR_TEXT_MAIN, size_hint=(1, None), height=dp(22), halign="left")
+        acc_title.bind(size=lambda inst, val: setattr(inst, 'text_size', (val[0], None)))
+        acc_card.add_widget(acc_title)
+
+        cur_user = get_current_user() or "--"
+        acc_user_lbl = Label(text=f"当前账号: {cur_user}（数据独立存储）",
+                             font_size=sp(12), bold=True, color=CLR_PRIMARY,
+                             size_hint=(1, None), height=dp(20), halign="left")
+        acc_user_lbl.bind(size=lambda inst, val: setattr(inst, 'text_size', (val[0], None)))
+        acc_card.add_widget(acc_user_lbl)
+
+        acc_desc = Label(text="账号、密码与数据仅保存在本机；切换账号请退出登录后重新登录。",
+                         font_size=sp(10.5), color=CLR_TEXT_MUTED,
+                         size_hint=(1, None), height=dp(18), halign="left")
+        acc_desc.bind(size=lambda inst, val: setattr(inst, 'text_size', (val[0], None)))
+        acc_card.add_widget(acc_desc)
+
+        pwd_row = BoxLayout(orientation="horizontal", size_hint=(1, None), height=dp(38), spacing=dp(8))
+        old_wrap = RoundedBox(orientation="horizontal", size_hint=(1, 1),
+                              padding=(dp(10), dp(3)), bg_color=CLR_BG, radius=dp(8))
+        self.old_pwd_input = TextInput(
+            hint_text="原密码", password=True, multiline=False,
+            font_size=sp(12), background_normal="", background_active="",
+            background_color=(0, 0, 0, 0), foreground_color=CLR_TEXT_MAIN,
+            cursor_color=CLR_PRIMARY, size_hint=(1, 1),
+            padding=(dp(4), dp(8), dp(4), dp(4)), write_tab=False,
+        )
+        old_wrap.add_widget(self.old_pwd_input)
+        pwd_row.add_widget(old_wrap)
+
+        new_wrap = RoundedBox(orientation="horizontal", size_hint=(1, 1),
+                              padding=(dp(10), dp(3)), bg_color=CLR_BG, radius=dp(8))
+        self.new_pwd_input = TextInput(
+            hint_text="新密码（至少4位）", password=True, multiline=False,
+            font_size=sp(12), background_normal="", background_active="",
+            background_color=(0, 0, 0, 0), foreground_color=CLR_TEXT_MAIN,
+            cursor_color=CLR_PRIMARY, size_hint=(1, 1),
+            padding=(dp(4), dp(8), dp(4), dp(4)), write_tab=False,
+        )
+        new_wrap.add_widget(self.new_pwd_input)
+        pwd_row.add_widget(new_wrap)
+        acc_card.add_widget(pwd_row)
+
+        acc_msg_lbl = Label(text="", font_size=sp(10.5), color=CLR_MINT_TXT,
+                            size_hint=(1, None), height=dp(18), halign="left")
+        acc_msg_lbl.bind(size=lambda inst, val: setattr(inst, 'text_size', (val[0], None)))
+        self.acc_msg_lbl = acc_msg_lbl
+        acc_card.add_widget(acc_msg_lbl)
+
+        acc_btn_row = BoxLayout(orientation="horizontal", size_hint=(1, None), height=dp(36), spacing=dp(8))
+        self.change_pwd_btn = ModernButton(
+            text="修改密码", font_size=sp(12), bold=True,
+            size_hint=(1, 1), bg_color=CLR_BLUE, text_color=(1, 1, 1, 1), radius=dp(8)
+        )
+        self.change_pwd_btn.bind(on_press=lambda _b: self._change_password())
+        acc_btn_row.add_widget(self.change_pwd_btn)
+
+        self.logout_btn = ModernButton(
+            text="退出登录", font_size=sp(12), bold=True,
+            size_hint=(1, 1), bg_color=CLR_PRIMARY_BG, text_color=CLR_PRIMARY,
+            radius=dp(8), border_color=CLR_PRIMARY_BORDER, border_width=1
+        )
+        self.logout_btn.bind(on_press=lambda _b: self._logout())
+        acc_btn_row.add_widget(self.logout_btn)
+        acc_card.add_widget(acc_btn_row)
+        set_box.add_widget(acc_card)
+
+        # 2. 界面视觉风格选择卡片 (双风格热切换)
         theme_card = RoundedBox(orientation="vertical", padding=dp(14), spacing=dp(8),
                                 size_hint=(1, None), height=dp(126),
                                 bg_color=CLR_CARD, border_color=CLR_BORDER, radius=dp(12))
@@ -2270,12 +2552,12 @@ class ResellMonitorMobile(App):
         about_title.bind(size=lambda inst, val: setattr(inst, 'text_size', (val[0], None)))
         about_card.add_widget(about_title)
 
-        ver_lbl = Label(text="版本: v1.7.0 (赛博流光 / 纯净象牙双风格版)", font_size=sp(12),
+        ver_lbl = Label(text="版本: v1.8.0 (本机多账号 / 双风格版)", font_size=sp(12),
                         color=CLR_PRIMARY, size_hint=(1, None), height=dp(20), halign="left")
         ver_lbl.bind(size=lambda inst, val: setattr(inst, 'text_size', (val[0], None)))
         about_card.add_widget(ver_lbl)
 
-        sub_lbl = Label(text="赛博极客流光与纯净象牙白双风格、触控物理弹性回弹、阶梯瀑布流、动态雷达与走势图。",
+        sub_lbl = Label(text="本机账号注册登录与数据隔离、赛博流光/纯净象牙双风格、动态雷达与走势图。",
                         font_size=sp(10.5), color=CLR_TEXT_MUTED, size_hint=(1, None), height=dp(24), halign="left")
         sub_lbl.bind(size=lambda inst, val: setattr(inst, 'text_size', (val[0], None)))
         about_card.add_widget(sub_lbl)
@@ -2294,10 +2576,10 @@ class ResellMonitorMobile(App):
             err = None
             try:
                 url = f"http://{ip_port}/3c_products.json"
-                req = urllib.request.Request(url, headers={"User-Agent": "BiliResellAndroid/1.7"})
+                req = urllib.request.Request(url, headers={"User-Agent": "BiliResellAndroid/1.8"})
                 with urllib.request.urlopen(req, timeout=5) as resp:
                     data = resp.read()
-                with open(JSON_PATH, "wb") as f:
+                with open(json_path(), "wb") as f:
                     f.write(data)
             except Exception as e:
                 err = str(e)
@@ -2314,10 +2596,25 @@ class ResellMonitorMobile(App):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _change_password(self):
+        user = get_current_user()
+        if not user:
+            return
+        old_pwd = self.old_pwd_input.text
+        new_pwd = self.new_pwd_input.text
+        ok, msg = user_auth.change_password(user, old_pwd, new_pwd)
+        if hasattr(self, "acc_msg_lbl") and self.acc_msg_lbl:
+            self.acc_msg_lbl.text = msg
+            self.acc_msg_lbl.color = CLR_MINT_TXT if ok else CLR_AMBER_TXT
+        if ok:
+            self.old_pwd_input.text = ""
+            self.new_pwd_input.text = ""
+
     def _clear_cache(self):
         try:
-            if os.path.exists(DEALS_CACHE_PATH):
-                os.remove(DEALS_CACHE_PATH)
+            _dp = deals_cache_path()
+            if os.path.exists(_dp):
+                os.remove(_dp)
             self.clear_cache_btn.text = "已清空成交价缓存"
         except Exception as e:
             self.clear_cache_btn.text = f"清理失败: {e}"

@@ -1,6 +1,18 @@
-# Android 移动端 (v1.7.0 赛博流光·极客动效版)
+# Android 移动端 (v1.8.0 本机多账号版)
 
 基于 Kivy 原生 UI 深度重构的安卓移动端，融合赛博极客深色流光微拟态美学与炫技级微动效体系，复用 `bili_resell.py` 爬虫核心，纯 Python 实现。
+
+## 👤 v1.8.0 本机多账号登录体系
+
+1. **注册 / 登录 / 退出登录**：
+   - 首次启动进入本机账号登录页，支持注册新账号（用户名 2-20 位，密码至少 4 位）；
+   - 密码使用 `PBKDF2-HMAC-SHA256 + 随机盐` 哈希保存，不落明文；
+   - 登录态持久化保存，下次启动自动恢复，退出登录需重新验证。
+2. **多用户数据隔离**：
+   - 每个账号拥有独立数据目录 `users/<用户名>/`，商品快照、历史 CSV、成交缓存、主题偏好、定时巡检配置、已推送记录全部按账号隔离；
+   - 切换账号自动切换数据视图，互不干扰；首个注册账号会自动继承旧版单用户数据。
+3. **设置页账号管理**：
+   - 「系统设置」顶部新增账号卡片，显示当前登录账号，支持修改密码与一键退出登录/切换账号。
 
 ## ⚡ v1.7.0 赛博流光·炫技微动效跃迁
 
@@ -96,10 +108,10 @@
 
 APK 由 GitHub Actions 云端产出（无需在本机安装 Android SDK/NDK/Docker）：
 
-1. 推送 tag `apk-v1.7.0` 触发自动构建：
+1. 推送 tag `apk-v1.8.0` 触发自动构建：
    ```bash
-   git tag apk-v1.7.0
-   git push origin apk-v1.7.0
+   git tag apk-v1.8.0
+   git push origin apk-v1.8.0
    ```
 2. 或进入 GitHub 仓库 **Actions** 页 → 选择 **Build Android APK** workflow → 点击 **Run workflow** 手动触发。
 3. 构建完成后在该次运行页面的 **Artifacts** 下载 `biliresellmonitor-apk` 安装包。
@@ -119,7 +131,8 @@ C:/Users/Administrator/.workbuddy/binaries/python/envs/kivy/Scripts/python.exe a
 - `main.py` — Kivy 移动端主程序（UI 布局、120Hz 调度、赛博流光深色微拟态、物理触感回弹、阶梯瀑布流、动态雷达、走势图）
 - `notification_helper.py` — Android 状态栏系统通知助手（NotificationChannel, PendingIntent）
 - `scheduler.py` — 前后台定时自动巡检守护线程与漏品检测
-- `android_compat.py` — 安卓私有目录适配层（兼容桌面调试与手机端运行）
+- `user_auth.py` — 本机账号体系（注册、登录、会话、修改密码、注销、多用户数据隔离）
+- `android_compat.py` — 安卓私有目录适配层 + 按账号路由数据目录（兼容桌面调试与手机端运行）
 - `bili_resell.py` — 爬虫核心与市集成交明细解析引擎
-- `buildozer.spec` — 打包配置（v1.7.0，arm64-v8a，minSdk 24，targetSdk 34，二次元图标与开屏）
+- `buildozer.spec` — 打包配置（v1.8.0，arm64-v8a，minSdk 24，targetSdk 34，二次元图标与开屏）
 - `NotoSansCJKsc-Regular.otf` — 思源黑体字体（确保安卓 CJK 中文完美渲染）
