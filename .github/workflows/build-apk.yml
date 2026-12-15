@@ -15,15 +15,19 @@ jobs:
       # 不用 ArtemSBulgakov/buildozer-action（其 Dockerfile 无法解析
       # kivy/buildozer 多平台 OCI 镜像，issue #41，已长期无人维护），
       # 直接用官方镜像 docker run 构建。
-      # 失败时重跑一次打印日志尾（镜像 ENTRYPOINT 已是 buildozer，
-      # 重跑只需在命令前加 -v 调日志级别）。
+      # 官方镜像 2026-10 的 buildozer 自动挑 build-tools 时把
+      # "38.0.0-rc1" 写成 "38.0.0rc1" 导致 sdkmanager 找不到包、Aidl 缺失，
+      # 构建前挂载脚本打补丁改为读取 spec 的 android.build_tools。
       - name: Build APK (official kivy/buildozer image)
         run: |
           set -o pipefail
           docker run --rm \
             -v "$GITHUB_WORKSPACE/android_app":/home/user/hostcwd \
+            -v "$GITHUB_WORKSPACE/.github/scripts":/home/user/ci:ro \
+            --entrypoint bash \
             ghcr.io/kivy/buildozer:latest \
-            -v android debug 2>&1 | tee /tmp/build.log || {
+            -c 'python3 /home/user/ci/patch_buildozer.py && buildozer -v android debug' \
+            2>&1 | tee /tmp/build.log || {
               echo "::warning::build failed, dumping last 150 log lines"
               tail -150 /tmp/build.log
               exit 1
