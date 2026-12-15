@@ -22,6 +22,7 @@ jobs:
         run: |
           set -o pipefail
           docker run --rm \
+            -e HOME=/home/user \
             -v "$GITHUB_WORKSPACE/android_app":/home/user/hostcwd \
             -v "$GITHUB_WORKSPACE/.github/scripts":/home/user/ci:ro \
             --entrypoint bash \

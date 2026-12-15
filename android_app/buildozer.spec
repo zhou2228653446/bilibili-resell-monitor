@@ -35,4 +35,5 @@ p4a.branch = v2024.01.21
 
 [buildozer]
 log_level = 2
-warn_on_root = 1
+# CI 直接以 bash 入口执行（为了打 buildozer 补丁），容器内为 root，关闭交互确认
+warn_on_root = 0
