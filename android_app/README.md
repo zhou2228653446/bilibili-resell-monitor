@@ -1,6 +1,20 @@
-# Android 移动端 (v1.8.0 本机多账号版)
+# Android 移动端 (v1.9.0 本机多账号 · VIP 会员演示版)
 
 基于 Kivy 原生 UI 深度重构的安卓移动端，融合赛博极客深色流光微拟态美学与炫技级微动效体系，复用 `bili_resell.py` 爬虫核心，纯 Python 实现。
+
+## 👑 v1.9.0 VIP 会员演示系统
+
+1. **会员专区（新增底部 Tab）**：
+   - 新增「会员专区」页面，展示 VIP 状态卡、示例视频卡与会员权益说明；
+   - 非 VIP 用户仅可观看示例视频前半段（0–4 秒 / 共 8 秒），播放到 4 秒自动暂停并弹出「试看已结束」遮罩与「解锁完整视频」入口；
+   - 开通 VIP 后可观看完整 8 秒视频，并支持「续费 +30 天（模拟）」与「取消 VIP（测试）」随时切换状态。
+2. **模拟市面上常见的会员交互**：
+   - 会员状态徽章（普通用户 / ★ VIP 会员）、金粉配色会员卡片、VIP 专属标识；
+   - 「开通 VIP」弹窗展示会员权益、模拟价格 ¥0 / 30 天、一键「立即模拟开通」；不接入任何真实支付或付费系统；
+   - VIP 状态按账号保存在本地 `users.json`，与多账号体系联动；设置页账号卡片同步显示会员状态。
+3. **本地示例视频**：
+   - 自带 `vip_media/frame_000.png ~ frame_063.png`（400×225，8 秒 @ 8fps）示例帧序列；
+   - 纯 Kivy 帧播放器 + 进度条 + 试看分界标记，不依赖 ffmpeg/gstreamer 等外部解码器，Windows 预览与安卓端表现一致。
 
 ## 👤 v1.8.0 本机多账号登录体系
 
@@ -108,10 +122,10 @@
 
 APK 由 GitHub Actions 云端产出（无需在本机安装 Android SDK/NDK/Docker）：
 
-1. 推送 tag `apk-v1.8.0` 触发自动构建：
+1. 推送 tag `apk-v1.9.0` 触发自动构建：
    ```bash
-   git tag apk-v1.8.0
-   git push origin apk-v1.8.0
+   git tag apk-v1.9.0
+   git push origin apk-v1.9.0
    ```
 2. 或进入 GitHub 仓库 **Actions** 页 → 选择 **Build Android APK** workflow → 点击 **Run workflow** 手动触发。
 3. 构建完成后在该次运行页面的 **Artifacts** 下载 `biliresellmonitor-apk` 安装包。
@@ -131,8 +145,9 @@ C:/Users/Administrator/.workbuddy/binaries/python/envs/kivy/Scripts/python.exe a
 - `main.py` — Kivy 移动端主程序（UI 布局、120Hz 调度、赛博流光深色微拟态、物理触感回弹、阶梯瀑布流、动态雷达、走势图）
 - `notification_helper.py` — Android 状态栏系统通知助手（NotificationChannel, PendingIntent）
 - `scheduler.py` — 前后台定时自动巡检守护线程与漏品检测
-- `user_auth.py` — 本机账号体系（注册、登录、会话、修改密码、注销、多用户数据隔离）
+- `user_auth.py` — 本机账号体系（注册、登录、会话、修改密码、注销、多用户数据隔离、VIP 状态）
+- `vip_media/` — VIP 示例视频帧序列（64 帧 PNG，8 秒 @ 8fps，前 32 帧免费试看）
 - `android_compat.py` — 安卓私有目录适配层 + 按账号路由数据目录（兼容桌面调试与手机端运行）
 - `bili_resell.py` — 爬虫核心与市集成交明细解析引擎
-- `buildozer.spec` — 打包配置（v1.8.0，arm64-v8a，minSdk 24，targetSdk 34，二次元图标与开屏）
+- `buildozer.spec` — 打包配置（v1.9.0，arm64-v8a，minSdk 24，targetSdk 34，二次元图标与开屏）
 - `NotoSansCJKsc-Regular.otf` — 思源黑体字体（确保安卓 CJK 中文完美渲染）

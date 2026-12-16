@@ -9,6 +9,7 @@
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -219,6 +220,74 @@ def clear_session():
     except Exception as e:
         print(f"[Auth] 清除会话失败: {e}", file=sys.stderr)
 
+
+
+# ---------------------------------------------------------------- VIP 会员（本地模拟）
+VIP_DEFAULT_DAYS = 30
+
+
+def _get_username(username=None):
+    return username or android_compat.get_current_user()
+
+
+def get_vip_status(username=None):
+    """返回当前账号的 VIP 状态（本地模拟会员，无真实支付）。"""
+    username = _get_username(username)
+    result = {
+        "is_vip": False,
+        "expires_at": 0.0,
+        "days_left": 0,
+        "plan": "",
+    }
+    if not username:
+        return result
+    rec = _load_users_doc().get("users", {}).get(username)
+    if not rec:
+        return result
+    expires_at = float(rec.get("vip_expires_at", 0) or 0)
+    now = time.time()
+    if expires_at > now:
+        result["is_vip"] = True
+        result["expires_at"] = expires_at
+        result["days_left"] = max(1, int(math.ceil((expires_at - now) / 86400.0)))
+        result["plan"] = rec.get("vip_plan") or "VIP 会员"
+    return result
+
+
+def is_vip(username=None):
+    return get_vip_status(username)["is_vip"]
+
+
+def activate_vip(username=None, days=VIP_DEFAULT_DAYS):
+    """模拟开通/续费 VIP：直接叠加有效期，不涉及任何支付流程。"""
+    username = _get_username(username)
+    if not username:
+        return False, "未登录"
+    doc = _load_users_doc()
+    rec = doc.get("users", {}).get(username)
+    if not rec:
+        return False, "账号不存在"
+    now = time.time()
+    base = max(now, float(rec.get("vip_expires_at", 0) or 0))
+    rec["vip_expires_at"] = base + int(days) * 86400
+    rec["vip_plan"] = f"模拟 VIP 会员 · {int(days)} 天"
+    _save_users_doc(doc)
+    return True, f"VIP 会员已开通（{int(days)} 天）"
+
+
+def cancel_vip(username=None):
+    """取消 VIP（测试用，立即恢复普通用户状态）。"""
+    username = _get_username(username)
+    if not username:
+        return False, "未登录"
+    doc = _load_users_doc()
+    rec = doc.get("users", {}).get(username)
+    if not rec:
+        return False, "账号不存在"
+    rec["vip_expires_at"] = 0
+    rec["vip_plan"] = ""
+    _save_users_doc(doc)
+    return True, "已取消 VIP"
 
 def change_password(username, old_password, new_password):
     """修改密码。成功返回 (True, 提示)，失败返回 (False, 错误)。"""

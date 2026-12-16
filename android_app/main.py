@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-B站会员购转售监控 - Android 端 (v1.8.0 本机多账号版)
+B站会员购转售监控 - Android 端 (v1.9.0 本机多账号 · VIP 会员演示版)
 特性:
 0. 本机多账号登录体系：注册/登录/退出登录、PBKDF2 密码哈希、按账号隔离全部数据
+0.1 VIP 会员演示系统：本地模拟开通/取消，非会员仅可试看示例视频前半段，会员解锁完整版
 1. 赛博极客·流光深色玻璃美学 (Cyberpunk Frosted Glass & Neon Accents)
 2. 全套物理触感微缩回弹微动效 (Scale Bounce on Cards & Buttons)
 3. 阶梯多米诺瀑布流进场动效 (Staggered Cascade List Entry)
@@ -81,6 +82,24 @@ def deals_cache_path():
 
 def theme_config_path():
     return get_out_path("theme_config.json")
+
+
+# =====================================================================
+# VIP 示例视频资源（本地帧序列，无外部视频解码依赖）
+# =====================================================================
+VIP_MEDIA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vip_media")
+VIP_DEMO_FPS = 8.0
+
+
+def vip_demo_frames():
+    try:
+        return sorted(
+            os.path.join(VIP_MEDIA_DIR, name)
+            for name in os.listdir(VIP_MEDIA_DIR)
+            if name.startswith("frame_") and name.endswith(".png")
+        )
+    except Exception:
+        return []
 
 
 # =====================================================================
@@ -1148,6 +1167,7 @@ class ModernTabBar(BoxLayout):
         self.tabs = [
             ("市集大盘", app_ref.show_list),
             ("捡漏雷达", app_ref.show_radar),
+            ("会员专区", app_ref.show_vip),
             ("实时抓取", app_ref.show_crawl),
             ("系统设置", app_ref.show_settings),
         ]
@@ -1313,6 +1333,131 @@ class ThemeOptionCard(RoundedBox):
 # 应用核心逻辑 (ResellMonitorMobile)
 # =====================================================================
 
+class VipProgressBar(Widget):
+    """视频播放进度条，可标注非会员试看分界点。"""
+    progress = NumericProperty(0.0)
+    limit_ratio = NumericProperty(0.0)
+
+    def __init__(self, fill_color=None, track_color=None, limit_color=None, **kw):
+        super().__init__(**kw)
+        fill_color = fill_color or CLR_PRIMARY
+        track_color = track_color or CLR_BORDER_LIGHT
+        limit_color = limit_color or CLR_AMBER_TXT
+        with self.canvas:
+            self._c_track = Color(*track_color)
+            self._r_track = RoundedRectangle(radius=[dp(3)])
+            self._c_fill = Color(*fill_color)
+            self._r_fill = RoundedRectangle(radius=[dp(3)])
+            self._c_limit = Color(*limit_color)
+            self._r_limit = RoundedRectangle(radius=[dp(1)])
+        self.bind(pos=self._redraw, size=self._redraw,
+                  progress=self._redraw, limit_ratio=self._redraw)
+
+    def _redraw(self, *_args):
+        bar_h = dp(6)
+        y = self.y + (self.height - bar_h) / 2.0
+        x = self.x
+        w = self.width
+        self._r_track.pos = (x, y)
+        self._r_track.size = (w, bar_h)
+        p = max(0.0, min(1.0, float(self.progress)))
+        fw = w * p
+        self._r_fill.pos = (x, y)
+        self._r_fill.size = (fw, bar_h) if fw > 0 else (0, 0)
+        lr = float(self.limit_ratio)
+        if 0.0 < lr < 1.0:
+            self._r_limit.pos = (x + w * lr - dp(1), y - dp(3))
+            self._r_limit.size = (dp(2), bar_h + dp(6))
+        else:
+            self._r_limit.size = (0, 0)
+
+
+class VipUpgradeModal(ModalView):
+    """模拟常见 App 的会员开通弹窗（演示环境，不涉及真实支付）。"""
+
+    def __init__(self, on_activate=None, **kw):
+        super().__init__(size_hint=(0.9, None), height=dp(446),
+                         background_color=(0, 0, 0, 0.72), auto_dismiss=True, **kw)
+        self._on_activate = on_activate
+
+        card = RoundedBox(orientation="vertical", padding=dp(18), spacing=dp(10),
+                          size_hint=(1, 1), bg_color=CLR_CARD,
+                          border_color=CLR_AMBER_BORDER, border_width=1,
+                          radius=dp(16))
+
+        title = Label(text="开通 VIP 会员", font_size=sp(18), bold=True,
+                      color=CLR_AMBER_TXT, size_hint=(1, None), height=dp(28),
+                      halign="center", valign="middle")
+        card.add_widget(title)
+
+        sub = Label(text="模拟会员 · 演示环境，无需真实支付", font_size=sp(10.5),
+                    color=CLR_TEXT_MUTED, size_hint=(1, None), height=dp(18),
+                    halign="center", valign="middle")
+        card.add_widget(sub)
+
+        benefit_box = RoundedBox(orientation="vertical", padding=dp(12), spacing=dp(6),
+                                 size_hint=(1, None), height=dp(124),
+                                 bg_color=CLR_BG, border_color=CLR_BORDER, radius=dp(10))
+        benefits = [
+            "解锁 VIP 专享示例视频完整版（后半段）",
+            "会员专属内容区（后续功能占位）",
+            "账号专属 VIP 会员标识",
+            "模拟开通 30 天，可随时取消",
+        ]
+        for item in benefits:
+            row = BoxLayout(orientation="horizontal", size_hint=(1, None), height=dp(22),
+                            spacing=dp(6))
+            dot = Label(text="●", font_size=sp(9), color=CLR_AMBER_TXT,
+                        size_hint=(None, 1), width=dp(14), halign="left", valign="middle")
+            txt = Label(text=item, font_size=sp(11.5), color=CLR_TEXT_SUB,
+                        size_hint=(1, 1), halign="left", valign="middle")
+            txt.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+            row.add_widget(dot)
+            row.add_widget(txt)
+            benefit_box.add_widget(row)
+        card.add_widget(benefit_box)
+
+        price_row = BoxLayout(orientation="horizontal", size_hint=(1, None), height=dp(36),
+                              spacing=dp(6))
+        price_lbl = Label(text="¥ 0", font_size=sp(24), bold=True, color=CLR_AMBER_TXT,
+                          size_hint=(None, 1), width=dp(64), halign="right", valign="middle")
+        price_note = Label(text="/ 30 天（演示模拟价）", font_size=sp(11),
+                           color=CLR_TEXT_MUTED, size_hint=(1, 1),
+                           halign="left", valign="middle")
+        price_row.add_widget(price_lbl)
+        price_row.add_widget(price_note)
+        card.add_widget(price_row)
+
+        note = Label(text="点击下方按钮立即模拟开通，不扣费、不需要填写支付信息。",
+                     font_size=sp(10), color=CLR_TEXT_MUTED,
+                     size_hint=(1, None), height=dp(18), halign="center", valign="middle")
+        card.add_widget(note)
+
+        self.activate_btn = ModernButton(
+            text="立即模拟开通（30 天）", font_size=sp(13.5), bold=True,
+            size_hint=(1, None), height=dp(44),
+            bg_color=CLR_AMBER_TXT, text_color=(0.10, 0.07, 0.02, 1), radius=dp(10)
+        )
+        self.activate_btn.bind(on_press=lambda _b: self._do_activate())
+        card.add_widget(self.activate_btn)
+
+        cancel_btn = ModernButton(
+            text="暂不开通", font_size=sp(12),
+            size_hint=(1, None), height=dp(36),
+            bg_color=CLR_CHIP_BG, text_color=CLR_TEXT_SUB, radius=dp(10)
+        )
+        cancel_btn.bind(on_press=lambda _b: self.dismiss())
+        card.add_widget(cancel_btn)
+
+        self.add_widget(card)
+
+    def _do_activate(self):
+        cb = self._on_activate
+        self.dismiss()
+        if cb:
+            cb()
+
+
 class SplashOverlay(FloatLayout):
     """全屏开屏画面遮罩，拦截用户在开屏期间的误触点击并在淡出完成后自动销毁"""
     def on_touch_down(self, touch):
@@ -1332,6 +1477,7 @@ class ResellMonitorMobile(App):
         self.main_container = FloatLayout()
         self.splash_overlay = None
         self.scheduler = None
+        self._vip_init_state()
 
         # 启动时恢复已登录会话；没有则进入本机账号登录/注册页
         restored = user_auth.restore_session()
@@ -1513,6 +1659,8 @@ class ResellMonitorMobile(App):
             except Exception:
                 pass
             self.scheduler = None
+        self._vip_cancel_clock()
+        self.vip_position = 0.0
         user_auth.logout()
         self.all_products = []
         self.filtered_products = []
@@ -1572,6 +1720,8 @@ class ResellMonitorMobile(App):
         self.crawl_category = "10115"     # 默认 键盘鼠标
         self.crawl_sort = "hot"           # 默认 综合推荐
         self.crawl_pages = 15             # 默认 常规 15页
+        self.vip_position = 0.0
+        self.vip_playing = False
 
         # 初始化后台定时巡检器（绑定当前账号数据目录）
         self.scheduler = AutoCrawlScheduler(
@@ -1699,6 +1849,8 @@ class ResellMonitorMobile(App):
             self.show_list()
         elif self.current_tab == "radar":
             self.show_radar()
+        elif self.current_tab == "vip":
+            self.show_vip()
         elif self.current_tab == "crawl":
             self.show_crawl()
         elif self.current_tab == "settings":
@@ -1707,6 +1859,8 @@ class ResellMonitorMobile(App):
     # ---------- 屏幕平滑过渡切换 ----------
     def _switch_screen(self, screen_builder):
         """页面切换淡入过渡动画，消除画面硬切的生硬感。"""
+        if hasattr(self, "_vip_cancel_clock"):
+            self._vip_cancel_clock()
         Animation.stop_all(self.content)
         self.content.opacity = 0
         self.content.clear_widgets()
@@ -2010,11 +2164,433 @@ class ResellMonitorMobile(App):
         self.content.add_widget(scroll)
 
     # =====================================================================
-    # 页面三：实时抓取控制台 (show_crawl - 电脑端对齐品类/排序/深度 + 定时巡检)
+    # 页面三：VIP 会员专区 (show_vip - 示例视频试看/完整版)
+    # =====================================================================
+    def _vip_init_state(self):
+        self.vip_playing = False
+        self.vip_position = 0.0
+        self._vip_clock_event = None
+        self._vip_textures = None
+        self._vip_core_images = []
+        self._vip_frame_paths = vip_demo_frames()
+        self._vip_pending_msg = ""
+        self._vip_upgrade_modal = None
+
+    def _vip_cancel_event(self):
+        ev = getattr(self, "_vip_clock_event", None)
+        if ev is not None:
+            try:
+                ev.cancel()
+            except Exception:
+                pass
+        self._vip_clock_event = None
+
+    def _vip_cancel_clock(self):
+        self._vip_cancel_event()
+        self.vip_playing = False
+
+    def _vip_demo_duration(self):
+        n = len(getattr(self, "_vip_frame_paths", None) or [])
+        return (n / VIP_DEMO_FPS) if n > 0 else 8.0
+
+    def _vip_free_limit(self):
+        return self._vip_demo_duration() / 2.0
+
+    @staticmethod
+    def _vip_fmt_time(seconds):
+        seconds = max(0, int(seconds))
+        return f"{seconds // 60:02d}:{seconds % 60:02d}"
+
+    def _vip_ensure_textures(self):
+        if getattr(self, "_vip_textures", None) is not None:
+            return
+        self._vip_textures = []
+        self._vip_core_images = []
+        try:
+            from kivy.core.image import Image as CoreImage
+        except Exception as e:
+            print(f"[VIP] 加载视频帧组件失败: {e}", file=sys.stderr)
+            return
+        for path in (self._vip_frame_paths or []):
+            try:
+                core = CoreImage(path)
+                self._vip_core_images.append(core)
+                self._vip_textures.append(core.texture)
+            except Exception as e:
+                print(f"[VIP] 读取视频帧失败 {os.path.basename(path)}: {e}", file=sys.stderr)
+                self._vip_textures.append(None)
+
+    def _vip_render_position(self, pos, is_vip):
+        frames = getattr(self, "_vip_frame_paths", None) or []
+        if not frames:
+            return
+        idx = int(max(0.0, pos) * VIP_DEMO_FPS)
+        idx = max(0, min(len(frames) - 1, idx))
+        self._vip_ensure_textures()
+        textures = self._vip_textures or []
+        tex = textures[idx] if idx < len(textures) else None
+        if tex is not None and getattr(self, "vip_video_image", None):
+            self.vip_video_image.texture = tex
+        duration = self._vip_demo_duration()
+        if getattr(self, "vip_progress", None):
+            self.vip_progress.progress = (pos / duration) if duration > 0 else 0.0
+        if getattr(self, "vip_time_lbl", None):
+            if is_vip:
+                self.vip_time_lbl.text = (
+                    f"{self._vip_fmt_time(pos)} / {self._vip_fmt_time(duration)} · 完整版"
+                )
+            else:
+                self.vip_time_lbl.text = (
+                    f"{self._vip_fmt_time(pos)} / {self._vip_fmt_time(duration)} · "
+                    f"试看至 {self._vip_fmt_time(self._vip_free_limit())}"
+                )
+
+    def _vip_update_play_btn(self):
+        btn = getattr(self, "vip_play_btn", None)
+        if not btn:
+            return
+        if self.vip_playing:
+            btn.text = "暂停"
+        elif self.vip_position >= self._vip_demo_duration() - 0.02:
+            btn.text = "重播"
+        else:
+            btn.text = "播放"
+
+    def _vip_set_overlay(self, visible):
+        overlay = getattr(self, "vip_overlay", None)
+        if not overlay:
+            return
+        overlay.opacity = 1.0 if visible else 0.0
+        overlay.disabled = not visible
+
+    def show_vip(self):
+        self.current_tab = "vip"
+        self.tab_bar.set_active_index(2)
+        self._switch_screen(self._build_vip_screen)
+
+    def _build_vip_screen(self):
+        self._vip_cancel_clock()
+        self.vip_position = 0.0
+        self._vip_frame_paths = vip_demo_frames()
+        self._vip_pending_msg_text = getattr(self, "_vip_pending_msg", "")
+        self._vip_pending_msg = ""
+
+        vip = user_auth.get_vip_status()
+        is_vip = vip["is_vip"]
+        duration = self._vip_demo_duration()
+        free_limit = self._vip_free_limit()
+
+        scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False, do_scroll_y=True,
+                            scroll_distance=dp(5))
+        box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(12),
+                        padding=(0, 0, 0, dp(8)))
+        box.bind(minimum_height=box.setter("height"))
+
+        # ---------- 1. 会员状态卡 ----------
+        hero = RoundedBox(orientation="vertical", padding=dp(14), spacing=dp(8),
+                          size_hint=(1, None), height=dp(196),
+                          bg_color=CLR_CARD,
+                          border_color=CLR_AMBER_BORDER if is_vip else CLR_BORDER,
+                          border_width=1, radius=dp(14))
+
+        top_row = BoxLayout(orientation="horizontal", size_hint=(1, None), height=dp(26),
+                            spacing=dp(8))
+        title_lbl = Label(text="VIP 会员专区", font_size=sp(17), bold=True,
+                          color=CLR_TEXT_MAIN, size_hint=(1, 1),
+                          halign="left", valign="middle")
+        title_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+        top_row.add_widget(title_lbl)
+
+        badge_wrap = RoundedBox(size_hint=(None, None), size=(dp(80), dp(24)),
+                                bg_color=CLR_AMBER_BG if is_vip else CLR_CHIP_BG,
+                                border_color=CLR_AMBER_BORDER if is_vip else CLR_BORDER_LIGHT,
+                                border_width=1, radius=dp(12))
+        self.vip_status_badge_lbl = Label(
+            text="★ VIP 会员" if is_vip else "普通用户",
+            font_size=sp(10.5), bold=True,
+            color=CLR_AMBER_TXT if is_vip else CLR_TEXT_MUTED,
+            halign="center", valign="middle"
+        )
+        badge_wrap.add_widget(self.vip_status_badge_lbl)
+        top_row.add_widget(badge_wrap)
+        hero.add_widget(top_row)
+
+        if is_vip:
+            exp_str = time.strftime("%Y-%m-%d %H:%M", time.localtime(vip["expires_at"]))
+            desc_text = f"会员生效中 · 剩余 {vip['days_left']} 天（{exp_str} 到期）"
+            desc_clr = CLR_AMBER_TXT
+        else:
+            desc_text = "当前为普通用户 · 仅可试看示例视频前半段"
+            desc_clr = CLR_TEXT_MUTED
+        desc_lbl = Label(text=desc_text, font_size=sp(11.5), color=desc_clr,
+                         size_hint=(1, None), height=dp(20),
+                         halign="left", valign="middle")
+        desc_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+        hero.add_widget(desc_lbl)
+
+        benefit_lbl = Label(
+            text="会员权益：解锁完整示例视频 · 专属 VIP 标识（演示）",
+            font_size=sp(10.5), color=CLR_TEXT_SUB,
+            size_hint=(1, None), height=dp(18), halign="left", valign="middle"
+        )
+        benefit_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+        hero.add_widget(benefit_lbl)
+
+        self.vip_msg_lbl = Label(
+            text=self._vip_pending_msg_text, font_size=sp(10.5), color=CLR_MINT_TXT,
+            size_hint=(1, None), height=dp(18), halign="left", valign="middle"
+        )
+        self.vip_msg_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+        hero.add_widget(self.vip_msg_lbl)
+
+        btn_row = BoxLayout(orientation="horizontal", size_hint=(1, None),
+                            height=dp(38), spacing=dp(8))
+        if is_vip:
+            renew_btn = ModernButton(
+                text="续费 +30 天（模拟）", font_size=sp(12), bold=True,
+                size_hint=(1, 1), bg_color=CLR_AMBER_TXT,
+                text_color=(0.10, 0.07, 0.02, 1), radius=dp(8)
+            )
+            renew_btn.bind(on_press=lambda _b: self._vip_renew_mock())
+            btn_row.add_widget(renew_btn)
+            cancel_vip_btn = ModernButton(
+                text="取消 VIP（测试）", font_size=sp(12), bold=True,
+                size_hint=(1, 1), bg_color=CLR_PRIMARY_BG,
+                text_color=CLR_PRIMARY, radius=dp(8),
+                border_color=CLR_PRIMARY_BORDER, border_width=1
+            )
+            cancel_vip_btn.bind(on_press=lambda _b: self._vip_cancel_mock())
+            btn_row.add_widget(cancel_vip_btn)
+        else:
+            buy_btn = ModernButton(
+                text="立即开通 VIP（模拟）", font_size=sp(13), bold=True,
+                size_hint=(1, 1), bg_color=CLR_AMBER_TXT,
+                text_color=(0.10, 0.07, 0.02, 1), radius=dp(8)
+            )
+            buy_btn.bind(on_press=lambda _b: self._vip_open_upgrade_modal())
+            btn_row.add_widget(buy_btn)
+        hero.add_widget(btn_row)
+        box.add_widget(hero)
+
+        # ---------- 2. 示例视频卡 ----------
+        video_card = RoundedBox(orientation="vertical", padding=dp(12), spacing=dp(8),
+                                size_hint=(1, None), height=dp(390),
+                                bg_color=CLR_CARD, border_color=CLR_BORDER, radius=dp(14))
+
+        v_top = BoxLayout(orientation="horizontal", size_hint=(1, None), height=dp(24),
+                          spacing=dp(8))
+        v_title = Label(text="示例视频 · 捡漏课堂", font_size=sp(13.5), bold=True,
+                        color=CLR_TEXT_MAIN, size_hint=(1, 1),
+                        halign="left", valign="middle")
+        v_title.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+        v_top.add_widget(v_title)
+
+        tag_wrap = RoundedBox(size_hint=(None, None), size=(dp(76), dp(22)),
+                              bg_color=CLR_AMBER_BG if is_vip else CLR_PRIMARY_BG,
+                              border_color=CLR_AMBER_BORDER if is_vip else CLR_PRIMARY_BORDER,
+                              border_width=1, radius=dp(11))
+        tag_lbl = Label(text="完整版" if is_vip else "免费试看",
+                        font_size=sp(10.5), bold=True,
+                        color=CLR_AMBER_TXT if is_vip else CLR_PRIMARY,
+                        halign="center", valign="middle")
+        tag_wrap.add_widget(tag_lbl)
+        v_top.add_widget(tag_wrap)
+        video_card.add_widget(v_top)
+
+        video_wrap = FloatLayout(size_hint=(1, None), height=dp(184))
+        with video_wrap.canvas.before:
+            self._vip_vid_bg_color = Color(0.02, 0.028, 0.045, 1)
+            self._vip_vid_bg_rect = RoundedRectangle(radius=[dp(10)])
+
+        def _sync_vid_bg(inst, _val):
+            self._vip_vid_bg_rect.pos = inst.pos
+            self._vip_vid_bg_rect.size = inst.size
+
+        video_wrap.bind(pos=_sync_vid_bg, size=_sync_vid_bg)
+
+        self._vip_ensure_textures()
+        first_tex = (self._vip_textures or [None])[0] if (self._vip_textures or []) else None
+        self.vip_video_image = Image(
+            texture=first_tex, size_hint=(1, 1), pos_hint={"x": 0, "y": 0},
+            fit_mode="contain", allow_stretch=True, keep_ratio=True
+        )
+        video_wrap.add_widget(self.vip_video_image)
+
+        self.vip_overlay = FloatLayout(size_hint=(1, 1), pos_hint={"x": 0, "y": 0},
+                                       opacity=0, disabled=True)
+        with self.vip_overlay.canvas.before:
+            Color(0.015, 0.02, 0.035, 0.94)
+            self._vip_overlay_rect = RoundedRectangle(radius=[dp(10)])
+
+        def _sync_overlay_bg(inst, _val):
+            self._vip_overlay_rect.pos = inst.pos
+            self._vip_overlay_rect.size = inst.size
+
+        self.vip_overlay.bind(pos=_sync_overlay_bg, size=_sync_overlay_bg)
+
+        ov_box = BoxLayout(orientation="vertical", size_hint=(0.9, None),
+                           height=dp(118), pos_hint={"center_x": 0.5, "center_y": 0.5},
+                           spacing=dp(6))
+        ov_title = Label(text="试看已结束", font_size=sp(16), bold=True,
+                         color=CLR_AMBER_TXT, size_hint=(1, None), height=dp(24),
+                         halign="center", valign="middle")
+        ov_desc = Label(
+            text=f"开通 VIP 解锁后半段完整视频（还剩 {self._vip_fmt_time(duration - free_limit)}）",
+            font_size=sp(11), color=(1, 1, 1, 0.9),
+            size_hint=(1, None), height=dp(20), halign="center", valign="middle"
+        )
+        ov_btn = ModernButton(
+            text="解锁完整视频", font_size=sp(12.5), bold=True,
+            size_hint=(0.72, None), height=dp(36),
+            pos_hint={"center_x": 0.5},
+            bg_color=CLR_AMBER_TXT, text_color=(0.10, 0.07, 0.02, 1), radius=dp(8)
+        )
+        ov_btn.bind(on_press=lambda _b: self._vip_open_upgrade_modal())
+        ov_box.add_widget(ov_title)
+        ov_box.add_widget(ov_desc)
+        ov_box.add_widget(ov_btn)
+        self.vip_overlay.add_widget(ov_box)
+        video_wrap.add_widget(self.vip_overlay)
+        video_card.add_widget(video_wrap)
+
+        self.vip_progress = VipProgressBar(
+            size_hint=(1, None), height=dp(18),
+            progress=0.0, limit_ratio=0.0 if is_vip else 0.5,
+            fill_color=CLR_AMBER_TXT if is_vip else CLR_PRIMARY,
+            track_color=CLR_BORDER_LIGHT, limit_color=CLR_AMBER_TXT
+        )
+        video_card.add_widget(self.vip_progress)
+
+        self.vip_time_lbl = Label(
+            text="", font_size=sp(10.5), color=CLR_TEXT_SUB,
+            size_hint=(1, None), height=dp(18), halign="left", valign="middle"
+        )
+        self.vip_time_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+        video_card.add_widget(self.vip_time_lbl)
+
+        self.vip_play_btn = ModernButton(
+            text="播放", font_size=sp(12.5), bold=True,
+            size_hint=(1, None), height=dp(38),
+            bg_color=CLR_AMBER_TXT if is_vip else CLR_PRIMARY,
+            text_color=(0.10, 0.07, 0.02, 1) if is_vip else (1, 1, 1, 1),
+            radius=dp(8)
+        )
+        self.vip_play_btn.bind(on_press=lambda _b: self._vip_toggle_play())
+        video_card.add_widget(self.vip_play_btn)
+
+        help_text = (
+            f"已解锁完整视频，可观看全部 {self._vip_fmt_time(duration)}。"
+            if is_vip else
+            f"非会员仅可观看前 {self._vip_fmt_time(free_limit)}（共 {self._vip_fmt_time(duration)}），"
+            f"升级 VIP 解锁完整视频。"
+        )
+        help_lbl = Label(text=help_text, font_size=sp(10.5), color=CLR_TEXT_MUTED,
+                         size_hint=(1, None), height=dp(28), halign="left", valign="middle")
+        help_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+        video_card.add_widget(help_lbl)
+        box.add_widget(video_card)
+
+        tip_lbl = Label(
+            text="提示：这是本地模拟的 VIP 演示视频，不涉及真实支付；\n"
+                 "开通/取消 VIP 仅用于测试完整视频与试看限制的切换。",
+            font_size=sp(10), color=CLR_TEXT_MUTED,
+            size_hint=(1, None), height=dp(32), halign="center", valign="middle"
+        )
+        tip_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+        box.add_widget(tip_lbl)
+
+        scroll.add_widget(box)
+        self.content.add_widget(scroll)
+
+        self.vip_playing = False
+        self.vip_position = 0.0
+        self._vip_render_position(0.0, is_vip)
+        self._vip_update_play_btn()
+        self._vip_set_overlay(False)
+
+    def _vip_open_upgrade_modal(self):
+        if user_auth.is_vip():
+            return
+        modal = VipUpgradeModal(on_activate=self._vip_activate_mock)
+        self._vip_upgrade_modal = modal
+        modal.open()
+
+    def _vip_activate_mock(self):
+        ok, msg = user_auth.activate_vip(days=30)
+        self._vip_pending_msg = (msg + "，完整视频已解锁") if ok else msg
+        Clock.schedule_once(lambda _dt: self.show_vip(), 0.08)
+
+    def _vip_renew_mock(self):
+        ok, msg = user_auth.activate_vip(days=30)
+        self._vip_pending_msg = (msg + "，会员期已顺延") if ok else msg
+        Clock.schedule_once(lambda _dt: self.show_vip(), 0.08)
+
+    def _vip_cancel_mock(self):
+        ok, msg = user_auth.cancel_vip()
+        self._vip_pending_msg = (msg + "，已恢复试看限制") if ok else msg
+        Clock.schedule_once(lambda _dt: self.show_vip(), 0.08)
+
+    def _vip_toggle_play(self):
+        if self.vip_playing:
+            self._vip_cancel_event()
+            self.vip_playing = False
+            self._vip_update_play_btn()
+            return
+        self._vip_start_playback()
+
+    def _vip_start_playback(self):
+        frames = getattr(self, "_vip_frame_paths", None) or []
+        if not frames:
+            return
+        is_vip = user_auth.is_vip()
+        duration = self._vip_demo_duration()
+        free_limit = self._vip_free_limit()
+        if not is_vip and self.vip_position >= free_limit - 0.02:
+            self._vip_set_overlay(True)
+            self._vip_update_play_btn()
+            self._vip_open_upgrade_modal()
+            return
+        if self.vip_position >= duration - 0.02:
+            self.vip_position = 0.0
+        self._vip_cancel_event()
+        self.vip_playing = True
+        self._vip_set_overlay(False)
+        self._vip_update_play_btn()
+        self._vip_render_position(self.vip_position, is_vip)
+        self._vip_clock_event = Clock.schedule_interval(self._vip_tick, 1.0 / VIP_DEMO_FPS)
+
+    def _vip_tick(self, dt):
+        if not self.vip_playing:
+            return False
+        is_vip = user_auth.is_vip()
+        duration = self._vip_demo_duration()
+        free_limit = self._vip_free_limit()
+        new_pos = self.vip_position + dt
+        if not is_vip and new_pos >= free_limit:
+            self.vip_position = free_limit
+            self._vip_render_position(free_limit, False)
+            self._vip_cancel_event()
+            self.vip_playing = False
+            self._vip_set_overlay(True)
+            self._vip_update_play_btn()
+            return False
+        if new_pos >= duration:
+            self.vip_position = duration
+            self._vip_render_position(duration, is_vip)
+            self._vip_cancel_event()
+            self.vip_playing = False
+            self._vip_update_play_btn()
+            return False
+        self.vip_position = new_pos
+        self._vip_render_position(new_pos, is_vip)
+        return True
+
+    # =====================================================================
+    # 页面四：实时抓取控制台 (show_crawl - 电脑端对齐品类/排序/深度 + 定时巡检)
     # =====================================================================
     def show_crawl(self):
         self.current_tab = "crawl"
-        self.tab_bar.set_active_index(2)
+        self.tab_bar.set_active_index(3)
         self._switch_screen(self._build_crawl_screen)
 
     def _build_crawl_screen(self):
@@ -2376,7 +2952,7 @@ class ResellMonitorMobile(App):
     # =====================================================================
     def show_settings(self):
         self.current_tab = "settings"
-        self.tab_bar.set_active_index(3)
+        self.tab_bar.set_active_index(4)
         self._switch_screen(self._build_settings_screen)
 
     def _build_settings_screen(self):
@@ -2387,7 +2963,7 @@ class ResellMonitorMobile(App):
 
         # 1. 账号与安全卡片 (本机多账号体系)
         acc_card = RoundedBox(orientation="vertical", padding=dp(14), spacing=dp(8),
-                              size_hint=(1, None), height=dp(232),
+                              size_hint=(1, None), height=dp(260),
                               bg_color=CLR_CARD, border_color=CLR_BORDER, radius=dp(12))
 
         acc_title = Label(text="账号与安全", font_size=sp(14), bold=True,
@@ -2401,6 +2977,17 @@ class ResellMonitorMobile(App):
                              size_hint=(1, None), height=dp(20), halign="left")
         acc_user_lbl.bind(size=lambda inst, val: setattr(inst, 'text_size', (val[0], None)))
         acc_card.add_widget(acc_user_lbl)
+
+        vip_info = user_auth.get_vip_status()
+        vip_text = (
+            f"会员状态: VIP 生效中（剩余 {vip_info['days_left']} 天）"
+            if vip_info["is_vip"] else "会员状态: 普通用户（前往「会员专区」）"
+        )
+        acc_vip_lbl = Label(text=vip_text, font_size=sp(11), bold=vip_info["is_vip"],
+                            color=CLR_AMBER_TXT if vip_info["is_vip"] else CLR_TEXT_MUTED,
+                            size_hint=(1, None), height=dp(18), halign="left")
+        acc_vip_lbl.bind(size=lambda inst, val: setattr(inst, 'text_size', (val[0], None)))
+        acc_card.add_widget(acc_vip_lbl)
 
         acc_desc = Label(text="账号、密码与数据仅保存在本机；切换账号请退出登录后重新登录。",
                          font_size=sp(10.5), color=CLR_TEXT_MUTED,
@@ -2558,12 +3145,12 @@ class ResellMonitorMobile(App):
         about_title.bind(size=lambda inst, val: setattr(inst, 'text_size', (val[0], None)))
         about_card.add_widget(about_title)
 
-        ver_lbl = Label(text="版本: v1.8.0 (本机多账号 / 双风格版)", font_size=sp(12),
+        ver_lbl = Label(text="版本: v1.9.0 (本机多账号 / VIP 会员演示版)", font_size=sp(12),
                         color=CLR_PRIMARY, size_hint=(1, None), height=dp(20), halign="left")
         ver_lbl.bind(size=lambda inst, val: setattr(inst, 'text_size', (val[0], None)))
         about_card.add_widget(ver_lbl)
 
-        sub_lbl = Label(text="本机账号注册登录与数据隔离、赛博流光/纯净象牙双风格、动态雷达与走势图。",
+        sub_lbl = Label(text="本机账号、VIP 视频试看演示、赛博流光/纯净象牙双风格、动态雷达与走势图。",
                         font_size=sp(10.5), color=CLR_TEXT_MUTED, size_hint=(1, None), height=dp(24), halign="left")
         sub_lbl.bind(size=lambda inst, val: setattr(inst, 'text_size', (val[0], None)))
         about_card.add_widget(sub_lbl)
