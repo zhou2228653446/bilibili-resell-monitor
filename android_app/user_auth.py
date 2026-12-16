@@ -133,7 +133,11 @@ def _migrate_legacy_data(username):
     if not target_dir:
         return
     for name in LEGACY_DATA_FILES:
-        src = android_compat.get_legacy_path(name)
+        if android_compat.IS_ANDROID:
+            src = android_compat.get_legacy_path(name)
+        else:
+            # 桌面预览只取 android_app 自身目录，避免误抓仓库根目录的看板大数据
+            src = os.path.join(android_compat.get_base_dir(), name)
         if not src or not os.path.isfile(src):
             continue
         dst = os.path.join(target_dir, name)

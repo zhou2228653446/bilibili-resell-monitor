@@ -1481,6 +1481,12 @@ class ResellMonitorMobile(App):
                 self.auth_msg_lbl.text = "两次输入的密码不一致"
                 return
             ok, result = user_auth.register(username, pwd)
+            if ok:
+                # 注册成功后自动登录，写入会话并绑定该账号的数据目录
+                ok_login, login_err = user_auth.login(username, pwd)
+                if not ok_login:
+                    self.auth_msg_lbl.text = f"注册成功，但自动登录失败: {login_err}"
+                    return
         else:
             ok, result = user_auth.login(username, pwd)
 
