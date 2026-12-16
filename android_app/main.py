@@ -2632,5 +2632,19 @@ class ResellMonitorMobile(App):
 # =====================================================================
 if __name__ == "__main__":
     if not IS_ANDROID:
-        Window.size = (420, 840)
+        # 桌面预览按屏幕可用高度自适应，避免高 DPI 缩放下窗口超出屏幕
+        _win_size = (420, 840)
+        try:
+            import ctypes
+            from kivy.metrics import Metrics
+
+            _density = Metrics.density or 1.0
+            _screen_w = ctypes.windll.user32.GetSystemMetrics(0)
+            _screen_h = ctypes.windll.user32.GetSystemMetrics(1)
+            _max_w = max(300, int(_screen_w / _density) - 40)
+            _max_h = max(420, int((_screen_h - 90) / _density))
+            _win_size = (min(420, _max_w), min(840, _max_h))
+        except Exception:
+            pass
+        Window.size = _win_size
     ResellMonitorMobile().run()
